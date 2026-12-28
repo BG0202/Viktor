@@ -1,6 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id), stage=$('stage'), sheet=$('sheet'), nav=document.querySelector('nav')
 const symbols={
+frame:'M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5M3 11v2m18-2v2M11 3h2m-2 18h2',
 undo:'M4 10h11a6 6 0 0 1 0 12h-4M9 5l-5 5 5 5',redo:'M20 10H9a6 6 0 0 0 0 12h4M15 5l5 5-5 5',
 layers:'M2 7l10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5',
 export:'M12 3v12m-5-7 5-5 5 5M4 13v7h16v-7',
@@ -21,7 +22,7 @@ const icon=(k,n=22)=>'<svg width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(a,t,i='',cls='',label=t)=>'<button data-act="'+a+'" class="'+cls+'" aria-label="'+esc(label)+'" title="'+esc(label)+'">'+(i?icon(i):'')+(t?'<span>'+esc(t)+'</span>':'')+'</button>'
 const row=(s,cl='')=>'<div class="row '+cl+'">'+s+'</div>'
-const names={select:'Выбор',pencil:'Карандаш',pen:'Перо',shapes:'Фигуры',text:'Текст',hand:'Рука',rect:'Прямоугольник',ellipse:'Эллипс',star:'Звезда',triangle:'Треугольник',line:'Линия',nodes:'Узлы'}
+const names={frame:'Рамка',select:'Выбор',pencil:'Карандаш',pen:'Перо',shapes:'Фигуры',text:'Текст',hand:'Рука',rect:'Прямоугольник',ellipse:'Эллипс',star:'Звезда',triangle:'Треугольник',line:'Линия',nodes:'Узлы'}
 const palette=['#172549','#324994','#6151ed','#9182ff','#e986cc','#fa4868','#ff673d','#ffbf53','#ffdfab','#fff3dc','#ffffff','#5ccac1','#1e806a','#17171d']
 const clone=o=>JSON.parse(JSON.stringify(o)), clamp=(v,l,h)=>Math.max(l,Math.min(v,h)),rd=v=>Math.round(v*100)/100
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8)
@@ -68,6 +69,102 @@ function migrate(){
 }
 let selected='',tool='select',mode='',historyBack=[],historyNext=[],snapshot=null
 let zoom=1,pan=[0,0],scale=1,offset=[0,0],ink='#172549',weight=9,fill='#6151ed',draft=null,gesture=null,guide=[],node=-1
+// Selection is transient. Only edits to the selected objects enter undo history.
+let selectionIds=new Set()
+function selectIds(ids=[]){
+ selectionIds=new Set(ids)
+ selected=Array.from(selectionIds).at(-1)||''
+}
+function toggleId(id){
+ const next=new Set(selectionIds)
+ if(next.has(id))next.delete(id)
+ else next.add(id)
+ selectIds(next)
+}
+function chosen(){return doc.items.filter(o=>!o.hidden&&selectionIds.has(o.id))}
+function corners(o){
+ return [[0,0],[o.w,0],[o.w,o.h],[0,o.h]].map(p=>world(o,...p))
+}
+function frameFor(items){
+ let l=Infinity,r=-Infinity,t=Infinity,b=-Infinity
+ for(const o of items)for(const [x,y] of corners(o)){
+  l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)
+ }
+ return {x:(l+r)/2,y:(t+b)/2,w:r-l,h:b-t,a:0}
+}
+function outline(o){
+ return '<polygon points="'+corners(o).map(screenPt).join(' ')+'" fill="#6146ec" fill-opacity=".06" stroke="#6747ff" stroke-width="1.4" pointer-events="none"/>'
+}
+function overlay(){
+ if(mode||draft)return ''
+ const g=gesture
+ if(g?.kind==='box'&&g.box){
+  const [x,y,w,h]=g.box
+  return chosen().map(outline).join('')+'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" stroke="#6146ec" stroke-width="1.6" stroke-dasharray="6 3" fill="#6146ec" fill-opacity=".12" pointer-events="none"/>'
+ }
+ if(tool==='frame')return chosen().map(outline).join('')
+ if(selectionIds.size<2)return selection(obj())
+ const items=chosen()
+ return items.map(outline).join('')+selection(frameFor(items))
+}
+// Intersect actual outlines, including open strokes. Cache geometry for one drag.
+function hitShapes(){
+ const byId=new Map(doc.items.map(o=>[o.id,o]))
+ return Array.from(stage.querySelectorAll('[data-id]'),group=>{
+  const o=byId.get(group.dataset.id),el=group.lastElementChild
+  let points
+  if(o.type==='text')points=corners(o)
+  else{
+   const len=el.getTotalLength(),n=clamp(Math.ceil(len*scale/3),16,3000)
+   points=Array.from({length:n+1},(_,i)=>{
+    const p=el.getPointAtLength(i*len/n)
+    return world(o,p.x,p.y)
+   })
+  }
+  if(o.type==='text'||o.fill!=='none'||o.closed)points.push(points[0])
+  return {o,points}
+ })
+}
+function touches({o,points},l,t,r,b){
+ const pad=o.sw/2
+ let inside=false
+ for(let i=1;i<points.length;i++){
+  const [x,y]=points[i-1],[u,v]=points[i]
+  if(o.fill!=='none'&&(y>t)!==(v>t)&&l<x+(t-y)*(u-x)/(v-y))inside=!inside
+  if(Math.max(x,u)<l-pad||Math.min(x,u)>r+pad||Math.max(y,v)<t-pad||Math.min(y,v)>b+pad)continue
+  if(x===u||y===v)return true
+  const xa=(l-pad-x)/(u-x),xb=(r+pad-x)/(u-x),ya=(t-pad-y)/(v-y),yb=(b+pad-y)/(v-y)
+  if(Math.max(0,Math.min(xa,xb),Math.min(ya,yb))<=Math.min(1,Math.max(xa,xb),Math.max(ya,yb)))return true
+ }
+ return inside
+}
+function marquee(g,p){
+ if(!g.geometry)g.geometry=hitShapes()
+ const l=Math.min(g.p[0],p[0]),t=Math.min(g.p[1],p[1]),w=Math.abs(p[0]-g.p[0]),h=Math.abs(p[1]-g.p[1])
+ g.box=[l,t,w,h]
+ let [x,y]=toDoc([l,t]),[r,b]=toDoc([l+w,t+h])
+ x=Math.max(0,x);y=Math.max(0,y);r=Math.min(doc.w,r);b=Math.min(doc.h,b)
+ selectIds(x>r||y>b?[]:g.geometry.filter(s=>touches(s,x,y,r,b)).map(s=>s.o.id))
+ $('context').innerHTML='<strong>Выбрано · '+selectionIds.size+'</strong>'
+}
+function transformMany(g,x,y){
+ const q=g.o,angleDelta=angle([x,y],q)-angle(g.start,q)
+ let factor=1,center=[q.x,q.y]
+ if(g.kind!=='rotate'){
+  center=corners(q)[(+g.kind+2)%4]
+  factor=clamp(distance([x,y],center)/Math.max(.001,distance(g.start,center)),.01,100)
+ }
+ for(const [o,old] of g.targets){
+  const [dx,dy]=rotate([old.x-center[0],old.y-center[1]],g.kind==='rotate'?angleDelta:0)
+  o.x=rd(center[0]+dx*factor);o.y=rd(center[1]+dy*factor)
+  if(g.kind==='rotate')o.a=rd(old.a+angleDelta)
+  else{
+   o.w=Math.max(.01,rd(old.w*factor));o.h=Math.max(.01,rd(old.h*factor))
+   o.sw=rd(old.sw*factor);o.r=old.r.map(r=>rd(r*factor))
+  }
+ }
+}
+
 const obj=()=>doc.items.find(o=>o.id===selected)
 let notice
 function toast(t){clearTimeout(notice);$('toast').hidden=false;$('toast').textContent=t;notice=setTimeout(()=>$('toast').hidden=true,2600)}
@@ -87,7 +184,7 @@ function commit(old){
 }
 function change(fn){let old=clone(doc);fn();commit(old)}
 function switchDoc(d){
- doc=d;selected='';tool='select';mode='';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();persist();refresh()
+ doc=d;selectIds();tool='select';mode='';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();persist();refresh()
 }
 function fit(){zoom=1;pan=[0,0]}
 const rotate=([x,y],a)=>{let t=a*Math.PI/180;return [x*Math.cos(t)-y*Math.sin(t),x*Math.sin(t)+y*Math.cos(t)]}
@@ -140,7 +237,7 @@ function selection(o){
  return handles+pts.map(([x,y],i)=>dot(pt(x,y),'n'+i,5,node===i?'#6146ec':'white')).join('')
  }
  let pts=[[0,0],[w,0],[w,h],[0,h]].map(p=>pt(...p)),top=pt(w/2,0),spin=pt(w/2,-34/scale)
- return '<polygon points="'+pts.join(' ')+'" fill="none" stroke="#6747ff" stroke-width="1.6"/><path d="M'+top+'L'+spin+'" stroke="#6747ff"/>'+pts.map((p,i)=>dot(p,i)).join('')+dot(spin,'rotate',7,'#6146ec')
+ return '<polygon points="'+pts.join(' ')+'" pointer-events="none" fill="none" stroke="#6747ff" stroke-width="1.6"/><path d="M'+top+'L'+spin+'" stroke="#6747ff"/>'+pts.map((p,i)=>dot(p,i)).join('')+dot(spin,'rotate',7,'#6146ec')
 }
 function draw(){
  const W=stage.clientWidth,H=stage.clientHeight,wide=innerWidth>=760
@@ -156,7 +253,7 @@ function draw(){
  if(tool==='pen')temp+=points.map(([u,v],i)=>'<circle cx="'+u+'" cy="'+v+'" r="'+(i?4:7)/scale+'" stroke="#6146ec" stroke-width="'+2/scale+'" fill="white"/>').join('')+'<path stroke="#6146ec" stroke-width="'+1.5/scale+'" d="M'+last[0]+' '+last[1]+'l'+last[2]+' '+last[3]+'"/>'
  }else temp=shape(draft,false)
  }
- stage.innerHTML='<defs><clipPath id="paper"><rect width="'+doc.w+'" height="'+doc.h+'"/></clipPath><pattern id="checks" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="white"/><path d="M0 0h8v8H0ZM8 8h8v8H8Z" fill="#eeeef4"/></pattern></defs><rect x="'+x+'" y="'+y+'" width="'+doc.w*scale+'" height="'+doc.h*scale+'" fill="url(#checks)" style="filter:drop-shadow(0 4px 10px #2725431c)"/><g transform="translate('+x+' '+y+') scale('+scale+')"><g clip-path="url(#paper)">'+content(true)+temp+'</g>'+guide.join('')+'</g>'+selection(obj())
+ stage.innerHTML='<defs><clipPath id="paper"><rect width="'+doc.w+'" height="'+doc.h+'"/></clipPath><pattern id="checks" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="white"/><path d="M0 0h8v8H0ZM8 8h8v8H8Z" fill="#eeeef4"/></pattern></defs><rect x="'+x+'" y="'+y+'" width="'+doc.w*scale+'" height="'+doc.h*scale+'" fill="url(#checks)" style="filter:drop-shadow(0 4px 10px #2725431c)"/><g transform="translate('+x+' '+y+') scale('+scale+')"><g clip-path="url(#paper)">'+content(true)+temp+'</g>'+guide.join('')+'</g>'+overlay()
  $('zoom').innerHTML=icon('fit',17)+Math.round(scale*100)+'%'
 }
 const ico=(k,label,i=k,cls='')=>btn(k,'',i,cls,label)
@@ -165,14 +262,18 @@ const labels={w:'Ширина',h:'Высота',x:'Центр X',y:'Центр Y
 const hints={pen:'Ставь точки, тяни для изгиба',pencil:'Рисуй пальцем',hand:'Перетаскивай холст',text:'Коснись места для текста',nodes:'Тяни узлы',select:'Выбери объект'}
 let canvasValues=null,corner=-1,step=1,backMode='',textPoint,creating=false
 function refresh(){
+ const visibleIds=new Set(doc.items.filter(o=>!o.hidden).map(o=>o.id))
+ selectIds([...selectionIds].filter(id=>visibleIds.has(id)))
  $('name').textContent=doc.title;$('file').innerHTML='<span id="name">'+esc(doc.title)+'</span>'+icon('down',16)
  $('actions').children[0].disabled=!!mode||(!historyBack.length&&!draft)
  $('actions').children[1].disabled=!!mode||!historyNext.length||!!draft
  const o=obj(),ctx=$('context')
  nav.hidden=ctx.hidden=!!mode;sheet.hidden=!mode
- nav.innerHTML=['select','pencil','pen','shapes','text','hand'].map(k=>btn('tool:'+k,names[k],k,(k===tool||k==='shapes'&&['rect','ellipse','star','line','triangle'].includes(tool))?'active':'')).join('')
+ nav.innerHTML=['select','frame','pencil','pen','shapes','text','hand'].map(k=>btn('tool:'+k,names[k],k,(k===tool||k==='shapes'&&['rect','ellipse','star','line','triangle'].includes(tool))?'active':'')).join('')
  if(!mode){
- if(tool==='select'&&o)ctx.innerHTML=btn('props','Свойства','props','active')+chipBtn('fill',o.fill)+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+(o.type==='text'?ico('editText','Изменить текст','text'):o.pts?ico('nodes','Править узлы'):btn('field:a',o.a+'°'))
+ if(tool==='frame')ctx.innerHTML='<span>Обведи объекты по диагонали</span>'+btn('all','Все')
+ else if(tool==='select'&&selectionIds.size>1)ctx.innerHTML='<strong>×'+selectionIds.size+'</strong>'+chipBtn('fill',chosen().every(t=>t.fill===o.fill)?o.fill:'mixed')+btn('field:o',chosen().every(t=>t.o===o.o)?o.o+'%':'— %','','','Непрозрачность')+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+ico('clear','Снять выделение','close')
+ else if(tool==='select'&&o)ctx.innerHTML=btn('props','Свойства','props','active')+chipBtn('fill',o.fill)+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+(o.type==='text'?ico('editText','Изменить текст','text'):o.pts?ico('nodes','Править узлы'):o.type==='rect'?btn('field:r','◜ '+rd(o.r[0]),'','','Скругление'):btn('field:a',o.a+'°'))
  else if(tool==='select')ctx.innerHTML=btn('new','Новый холст','plus','active')+'<div class="grow" style="max-width:90px"></div>'+btn('canvas',doc.w+' × '+doc.h,'props')
  else if(tool==='nodes')ctx.innerHTML='<span>Тяни узлы</span>'+btn('removePoint','Удалить узел')+ico('tool:select','Готово','ok','primary')
  else if(tool==='pen'&&draft)ctx.innerHTML=ico('abort','Сбросить','close')+btn('openPath','Линия')+btn('closedPath','Замкнуть','','primary')
@@ -180,7 +281,7 @@ function refresh(){
  }
  draw()
 }
-const chip=c=>'<i class="chip" style="background:'+(c==='gradient'?'linear-gradient(130deg,#ffb046,#ff5b32,#f23179)':c==='none'?'linear-gradient(135deg,white 46%,red 48% 52%,white 54%)':c)+'"></i>'
+const chip=c=>'<i class="chip" style="background:'+(c==='mixed'?'conic-gradient(#6151ed,#ff673d,#ffbf53,#5ccac1,#6151ed)':c==='gradient'?'linear-gradient(130deg,#ffb046,#ff5b32,#f23179)':c==='none'?'linear-gradient(135deg,white 46%,red 48% 52%,white 54%)':c)+'"></i>'
 const chipBtn=(k,c)=>'<button data-act="field:'+k+'" aria-label="'+labels[k]+'">'+chip(c)+'</button>'
 function openPanel(m,title,body,ok=false){
  mode=m
@@ -204,7 +305,7 @@ function canvasPanel(fresh){
  openPanel('canvas',fresh?'Новый холст':'Настройки холста',row('<input id="title" aria-label="Название" maxlength="70" value="'+(fresh?'Без названия '+library.length:esc(doc.title))+'">')+row('<input id="cw" aria-label="Ширина" inputmode="numeric" value="'+(fresh?1080:doc.w)+'"> × <input id="ch" aria-label="Высота" inputmode="numeric" value="'+(fresh?1080:doc.h)+'"> px')+row(btn('size:1080,1080','1:1')+btn('size:1080,1350','4:5')+btn('size:1080,1920','9:16')+btn('size:1920,1080','16:9'))+(!fresh?row(btn('field:bg','Фон холста')+chip(doc.bg)):'')+'<small>Размеры от 16 до 4096 px</small>',true)
 }
 function layers(){
- const list=doc.items.map((o,i)=>row(ico('hide:'+i,o.hidden?'Показать':'Скрыть',o.hidden?'hide':'eye')+btn('pick:'+i,o.text||names[o.type],o.type,'grow '+(selected===o.id?'active':''))+(i<doc.items.length-1?ico('up:'+i,'Выше','up'):'<div style="width:44px"></div>')+(i?ico('down:'+i,'Ниже','down'):'<div style="width:44px"></div>'))).reverse()
+ const list=doc.items.map((o,i)=>row(ico('hide:'+i,o.hidden?'Показать':'Скрыть',o.hidden?'hide':'eye')+btn('pick:'+i,o.text||names[o.type],o.type,'grow '+(selectionIds.has(o.id)?'active':''))+(i<doc.items.length-1?ico('up:'+i,'Выше','up'):'<div style="width:44px"></div>')+(i?ico('down:'+i,'Ниже','down'):'<div style="width:44px"></div>'))).reverse()
  openPanel('layers','Слои · '+list.length,'<div class="list">'+(list.join('')||'<small>На холсте пока пусто</small>')+'</div>'+row(btn('field:bg','Фон холста')+chip(doc.bg)))
 }
 function textPanel(pt){
@@ -231,7 +332,7 @@ function color(c,init=false){
  if(!init){
  if(mode==='bg')doc.bg=c
  else if(mode==='ink')ink=c
- else if(obj()){obj()[mode]=c;if(mode==='stroke'&&!obj().sw)obj().sw=weight}
+ else if(obj()){for(const target of chosen())target[mode]=c;if(mode==='stroke'&&!obj().sw)obj().sw=weight}
  else fill=c
  }
  if(c.startsWith('#'))$('color').value=c
@@ -249,7 +350,7 @@ function numberTo(n){
  const v=rd(clamp(n,...bounds())),o=obj()
  if(mode==='weight')weight=v
  else if(mode==='r')o.r=o.r.map((r,i)=>corner===-1||corner===i?v:r)
- else{o[mode]=v;if(mode==='w'||mode==='h')o.r=o.r.map(r=>Math.min(r,Math.floor(Math.min(o.w,o.h)*50)/100))}
+ else{for(const target of chosen())target[mode]=v;if(mode==='w'||mode==='h')o.r=o.r.map(r=>Math.min(r,Math.floor(Math.min(o.w,o.h)*50)/100))}
  syncNumber()
 }
 function syncNumber(){
@@ -308,7 +409,7 @@ function finishPanel(ok){
  change(()=>{
  let o=textPoint?base('text',...textPoint,ratio*h,h,ink):obj()
  Object.assign(o,{text,font,bold,w:Math.max(1,ratio*h)})
- if(textPoint){o.x=clamp(o.x,o.w/2,doc.w-o.w/2);doc.items.push(o);selected=o.id;tool='select'}
+ if(textPoint){o.x=clamp(o.x,o.w/2,doc.w-o.w/2);doc.items.push(o);selectIds([o.id]);tool='select'}
  })
  }
  closePanel()
@@ -330,12 +431,13 @@ function finishPath(closed){
  if(!draft||draft.ptsRaw.length<(closed?3:2))return toast(closed?'Нужно минимум три точки':'Поставь ещё одну точку')
  const o=fromPoints(tool,draft.ptsRaw,closed,closed?fill:'none',weight,ink)
  draft=null
- change(()=>{doc.items.push(o);if(tool==='pen'){selected=o.id;tool='select'}})
+ change(()=>{doc.items.push(o);if(tool==='pen'){selectIds([o.id]);tool='select'}})
 }
 function choose(k){
  if(draft){toast('Заверши или отмени контур');return}
  if(k==='shapes')return openPanel('shapes','Фигуры','<div class="grid">'+['rect','ellipse','triangle','star','line'].map(t=>btn('tool:'+t,names[t],t)).join('')+'</div>')
- if(k!=='select'&&k!=='nodes')selected=''
+ if(k==='select'&&tool==='select')selectIds()
+ if(!['select','nodes','frame'].includes(k))selectIds()
  tool=k;node=-1;closePanel()
 }
 function run(action){
@@ -344,15 +446,24 @@ function run(action){
  if(['projects','layers','export','zoom'].includes(a)){
  if(draft)return toast('Сначала заверши контур')
  if(mode===a)return closePanel()
- if(mode)return toast('Заверши текущую настройку')
+ if(mode){
+  if(mode==='text'&&!$('words').value.trim())closePanel()
+  else if(mode==='canvas'||mode==='text'||snapshot){
+   finishPanel(true)
+   if(mode==='props'||mode==='layers')closePanel()
+   if(mode)return
+  }else closePanel()
+ }
  }
  switch(a){
+ case 'all':selectIds(doc.items.filter(o=>!o.hidden).map(o=>o.id));tool='select';break
+ case 'clear':selectIds();break
  case 'tool':return choose(k)
  case 'undo':case 'redo':{
  if(draft){draft.ptsRaw.pop();if(!draft.ptsRaw.length)draft=null;break}
  let undo=a==='undo',from=undo?historyBack:historyNext,to=undo?historyNext:historyBack
  if(!from.length)return
- to.push(doc);doc=from.pop();if(!obj()){selected='';if(tool==='nodes')tool='select'}node=-1;persist();break
+ to.push(doc);doc=from.pop();if((!obj()||obj().hidden)&&tool==='nodes')tool='select';node=-1;persist();break
  }
  case 'abort':draft=null;break
  case 'openPath':case 'closedPath':return finishPath(a==='closedPath')
@@ -368,16 +479,19 @@ function run(action){
  case 'export':return openPanel('export','Экспорт · '+doc.w+' × '+doc.h,row(['svg','png','jpg'].map(f=>btn('save:'+f,f.toUpperCase(),'export',f==='svg'?'primary':'')).join(''),'wrap')+'<small>SVG сохраняет векторы. PNG поддерживает прозрачность.</small>')
  case 'save':download(k).catch(()=>toast('Ошибка экспорта. Попробуй SVG'));return closePanel()
  case 'layers':return layers()
- case 'pick':selected=doc.items[i].id;tool='select';if(doc.items[i].hidden)change(()=>doc.items[i].hidden=false);return closePanel()
+ case 'pick':selectIds([doc.items[i].id]);tool='select';if(doc.items[i].hidden)change(()=>doc.items[i].hidden=false);return closePanel()
  case 'hide':case 'up':case 'down':{
  let sc=sheet.querySelector('.list').scrollTop
  change(()=>{
- if(a==='hide'){doc.items[i].hidden=!doc.items[i].hidden;if(obj()?.hidden){selected='';tool='select'}}
+ if(a==='hide'){doc.items[i].hidden=!doc.items[i].hidden;if(obj()?.hidden)tool='select'}
  else doc.items.splice(i+(a==='up'?1:-1),0,...doc.items.splice(i,1))
  });layers();sheet.querySelector('.list').scrollTop=sc;return
  }
- case 'copy':return change(()=>{let c=clone(o);c.id=uid();c.x+=20/scale;c.y+=20/scale;doc.items.push(c);selected=c.id})
- case 'trash':return change(()=>{doc.items=doc.items.filter(t=>t!==o);selected=''})
+ case 'copy':return change(()=>{
+  const copies=chosen().map(t=>({...clone(t),id:uid(),x:t.x+20/scale,y:t.y+20/scale}))
+  doc.items.push(...copies);selectIds(copies.map(t=>t.id))
+ })
+ case 'trash':return change(()=>{doc.items=doc.items.filter(t=>!selectionIds.has(t.id));selectIds()})
  case 'props':return properties()
  case 'nodes':return choose('nodes')
  case 'removePoint':
@@ -395,9 +509,23 @@ function run(action){
  }
  refresh()
 }
-document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(b)run(b.dataset.act)})
+// Keep focus until activation so hiding the phone keyboard cannot shift a button away.
+document.addEventListener('pointerdown',e=>{
+ const button=e.target.closest('button[data-act]')
+ if(button&&document.activeElement?.matches('input,textarea'))e.preventDefault()
+},true)
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button[data-act]')
+ if(!b||b.disabled)return
+ const action=b.dataset.act
+ if(document.activeElement?.matches('input,textarea'))document.activeElement.blur()
+ run(action)
+})
+window.addEventListener('blur',()=>{
+ if(gesture){fingers.clear();rollback();refresh()}
+})
 document.addEventListener('keydown',e=>{
- if(e.key==='Escape'){if(mode)run('back');else{draft=null;selected='';choose('select')}return}
+ if(e.key==='Escape'){if(mode)run('back');else{draft=null;selectIds();choose('select')}return}
  if(e.target.tagName==='INPUT'){if(e.key==='Enter'){e.target.blur();if($('sheet').querySelector('[data-act=apply]'))run('apply')}return}
  if(mode)return
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();run(e.shiftKey?'redo':'undo')}
@@ -416,12 +544,16 @@ const midpoint=(a,b)=>a.map((v,i)=>(v+b[i])/2)
 const angle=(p,o)=>Math.atan2(p[1]-o.y,p[0]-o.x)*180/Math.PI
 function rollback(){
  if(gesture?.old)doc=gesture.old
+ if(gesture?.beforeIds)selectIds(gesture.beforeIds)
  if(gesture?.kind==='pen'||gesture?.kind==='close')draft=gesture.prev
  else if(tool!=='pen')draft=null
  gesture=null;guide=[]
 }
 stage.onpointerdown=e=>{
- if(mode){if(mode==='layers'||mode==='shapes')closePanel();return}
+ if(mode){
+  if(!['layers','shapes','props','export','zoom','projects'].includes(mode))return
+  closePanel()
+ }
  if(e.pointerType==='mouse'&&e.button!==0)return
  const p=position(e),[x,y]=toDoc(p),hit=e.target.closest('[data-id]')?.dataset.id,h=e.target.dataset.h
  stage.setPointerCapture(e.pointerId);fingers.set(e.pointerId,p)
@@ -433,18 +565,27 @@ stage.onpointerdown=e=>{
  }
  return
  }
- const g=gesture={kind:tool,p,start:[x,y],at:pan.slice(),moved:false}
- if(tool==='hand'||(!hit&&!h&&(x<0||y<0||x>doc.w||y>doc.h))){g.kind='pan';return}
+ const g=gesture={kind:tool,p,start:[x,y],at:pan.slice(),moved:false,beforeIds:[...selectionIds],slop:e.pointerType==='touch'?7:3}
+ if(tool==='hand'||(!['select','frame'].includes(tool)&&!hit&&!h&&(x<0||y<0||x>doc.w||y>doc.h))){g.kind='pan';return}
+ if(tool==='frame'){g.kind='box';g.hit=hit;return}
  if(tool==='select'||tool==='nodes'){
  if(h&&obj()){
+ if(tool==='select')g.under=document.elementsFromPoint(e.clientX,e.clientY).find(el=>el.closest('[data-id]'))?.closest('[data-id]').dataset.id
  g.kind=h;g.old=clone(doc);g.o=clone(obj())
+ if(selectionIds.size>1){
+  g.o=frameFor(chosen());g.targets=chosen().map(t=>[t,clone(t)])
+ }
  if(h.startsWith('n'))node=Number(h.slice(1))
  refresh();return
  }
  if(tool==='nodes'){tool='select';node=-1}
- selected=hit||''
- if(selected){g.kind='move';g.old=clone(doc);g.o=clone(obj())}else g.kind='pan'
- refresh()
+ g.hit=hit
+ if(hit){
+  g.kind='move';g.old=clone(doc)
+  const targets=selectionIds.has(hit)?chosen():doc.items.filter(t=>t.id===hit)
+  g.targets=targets.map(t=>[t,clone(t)])
+  g.o=targets.length>1?frameFor(targets):clone(targets[0])
+ }else g.kind='box'
  }else if(tool==='pen'){
  g.prev=clone(draft)
  if(draft&&draft.ptsRaw.length>=3&&distance(draft.ptsRaw[0],[x,y])*scale<18){g.kind='close';return}
@@ -464,10 +605,15 @@ function moveGesture(p){
  const actual=screenPt(g.focus)
  pan=pan.map((v,i)=>v+mid[i]-actual[i]);draw();return
  }
- if(!g.moved&&distance(p,g.p)<3)return
+ if(!g.moved&&distance(p,g.p)<g.slop)return
+ if(!g.moved&&g.kind==='move'&&!selectionIds.has(g.hit))selectIds([g.hit])
  g.moved=true
  const [x,y]=toDoc(p),[sx,sy]=g.start,o=obj(),q=g.o
  if(g.kind==='pan'){pan=p.map((v,i)=>g.at[i]+v-g.p[i])}
+ else if(g.kind==='box')marquee(g,p)
+ else if(g.kind==='move'&&g.targets.length>1){
+  for(const [t,old] of g.targets){t.x=rd(old.x+x-sx);t.y=rd(old.y+y-sy)}
+ }else if(g.kind!=='move'&&g.targets?.length>1)transformMany(g,x,y)
  else if(g.kind==='move'){
  o.x=rd(q.x+x-sx);o.y=rd(q.y+y-sy);guide=[]
  if(Math.abs(o.x-doc.w/2)*scale<4){o.x=doc.w/2;guide.push('<path d="M'+o.x+' 0V'+doc.h+'" stroke="#fa3880" stroke-width="'+1/scale+'"/>')}
@@ -501,7 +647,16 @@ stage.onpointerup=e=>{
  if(g.kind==='pinch'&&fingers.size)return
  if(g.kind!=='pinch')moveGesture(position(e))
  gesture=null;guide=[]
+ if(g.kind==='box'||g.kind==='move'){
+  if(!g.moved){
+   if(g.hit)toggleId(g.hit)
+   else selectIds()
+  }
+  tool='select'
+  if(g.kind==='box'||!g.moved)return refresh()
+ }
  if(g.old){
+ if(!g.moved&&g.under){toggleId(g.under);return refresh()}
  if(g.moved&&tool==='nodes')reframe(obj())
  return commit(g.old)
  }
@@ -520,7 +675,7 @@ stage.onpointerup=e=>{
  if(tool==='line')o=fromPoints('line',[[o.x-w/2,o.y],[o.x+w/2,o.y]],false,'none',weight,ink)
  else{o.w=w;o.h=tool==='rect'?w*.72:w}
  }
- draft=null;tool='select';selected=o.id;change(()=>doc.items.push(o))
+ draft=null;tool='select';selectIds([o.id]);change(()=>doc.items.push(o))
 }
 stage.onpointercancel=stage.onlostpointercapture=e=>{if(fingers.has(e.pointerId)){fingers.clear();rollback();refresh()}}
 stage.addEventListener('wheel',e=>{
