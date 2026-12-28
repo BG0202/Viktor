@@ -597,11 +597,14 @@ function openPanel(m,title,body,ok=false){
  sheet.scrollTop=0;refresh()
 }
 function closePanel(){gradPointer=null;mode='';snapshot=null;sheet.innerHTML='';refresh()}
+function propertyValue(o,k){
+ return ['w','h'].includes(k)?display(o[k])+' '+unitText(unit()):['stroke','fill'].includes(k)?chip(o[k]):k==='r'?new Set(o.r).size>1?'Разные':o.r[0]:o[k]+(k==='a'?'°':k==='o'?'%':'')
+}
 function properties(){
  let o=obj();if(!o)return closePanel()
  const keys=['w','h','x','y','a',...(o.type==='rect'?['r']:[]),'fill','o','stroke','sw']
  openPanel('props',names[o.type],(o.type==='text'?row(btn('editText','Изменить текст','text')):'')+'<div class="grid">'+keys.map(k=>{
- let value=['w','h'].includes(k)?display(o[k])+' '+unitText(unit()):['stroke','fill'].includes(k)?chip(o[k]):k==='r'?new Set(o.r).size>1?'Разные':o.r[0]:o[k]+(k==='a'?'°':k==='o'?'%':'')
+ const value=propertyValue(o,k)
  return '<button data-act="field:'+k+'"><small>'+labels[k]+'</small><strong>'+value+'</strong></button>'
  }).join('')+'</div>')
 }
@@ -636,29 +639,79 @@ function field(k){
  colors(k,o)
  }else numeric(k)
 }
+const palettes={spectrum:'Спектр',samples:'Образцы',project:'Проект'}
+let paletteId='spectrum'
+try{
+ const saved=localStorage.getItem('viktor.palette')
+ if(Object.keys(palettes).includes(saved))paletteId=saved
+}catch{}
+function paintValue(k){
+ return k==='bg'?doc.bg:k==='ink'?ink:obj()?obj()[k]:fill
+}
+function setPaint(k,c){
+ if(k==='bg')doc.bg=c
+ else if(k==='ink')ink=c
+ else if(k==='fill')applyPaint(c)
+ else for(const target of chosen()){target.stroke=c;if(!target.sw)target.sw=weight}
+}
+function makePalette(box,quick){
+ if(paletteId!=='spectrum'){
+  const project=[doc.bg,...doc.items.flatMap(o=>[...(isGradient(o.fill)?asGradient(o.fill).stops.map(s=>s.c):[o.fill]),o.sw?o.stroke:null])]
+  const list=paletteId==='samples'?palette:[...new Set(project.filter(v=>/^#[\da-f]{6}$/i.test(v)))]
+  if(!list.length)list.push(...palette)
+  if(quick)list.splice(28)
+  box.className='swatches'
+  box.style.gridTemplateColumns='repeat('+Math.min(7,list.length)+',1fr)'
+  box.innerHTML=list.map(c=>'<button class="swatch" style="background:'+c+'" data-act="color:'+c+'" aria-label="'+c+'"></button>').join('')
+  return
+ }
+ box.innerHTML='<canvas width="720" height="240" aria-label="Спектр"></canvas><i hidden></i>'
+ const cv=box.firstChild,ctx=cv.getContext('2d',{willReadFrequently:true})
+ const hue=ctx.createLinearGradient(0,0,720,0),light=ctx.createLinearGradient(0,0,0,240)
+ for(let i=0;i<=6;i++)hue.addColorStop(i/6,'hsl('+i*60+',100%,50%)')
+ light.addColorStop(.02,'white');light.addColorStop(.5,'#fff0');light.addColorStop(.5,'#0000');light.addColorStop(.98,'black')
+ for(const g of [hue,light]){ctx.fillStyle=g;ctx.fillRect(0,0,720,240)}
+ if(!quick){
+  cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);color(sample(box,e))}
+  cv.onpointermove=e=>{if(cv.hasPointerCapture(e.pointerId))color(sample(box,e))}
+ }
+}
+function sample(box,e){
+ const cv=box.querySelector('canvas')
+ if(!cv){
+  let best=Infinity,hit
+  for(const b of box.children){
+   const r=b.getBoundingClientRect(),dist=Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2)
+   if(dist<best){best=dist;hit=b}
+  }
+  for(const b of box.children)b.classList.toggle('chosen',b===hit)
+  return hit.dataset.act.slice(6)
+ }
+ const r=cv.getBoundingClientRect(),x=clamp((e.clientX-r.left)/r.width,0,1),y=clamp((e.clientY-r.top)/r.height,0,1)
+ const dot=box.lastChild
+ dot.hidden=false;dot.style.left=x*100+'%';dot.style.top=y*100+'%'
+ const rgb=cv.getContext('2d').getImageData(Math.round(x*719),Math.round(y*239),1,1).data
+ return '#'+Array.from(rgb.slice(0,3),v=>v.toString(16).padStart(2,'0')).join('')
+}
 function colors(k,o){
- let c=k==='bg'?doc.bg:k==='ink'?ink:o?o[k]:fill
- openPanel(k,labels[k],'<div class="swatches">'+palette.map(col=>'<button class="swatch '+(col===c?'chosen':'')+'" style="background:'+col+'" data-act="color:'+col+'" aria-label="'+col+'"></button>').join('')+'</div>'+row('<input type="color" aria-label="Выбрать цвет" id="color"><input id="hex" aria-label="HEX" maxlength="7">'+(k==='bg'||k==='fill'&&o?btn('color:none','Без цвета'):'')+(k==='fill'?btn('color:gradient','Градиент'):''),'wrap'),true)
+ const tabs=Object.entries(palettes).map(([id,name])=>btn('palette:'+id,name,'',id===paletteId?'active':'')).join('')
+ openPanel(k,labels[k],row(tabs,'paletteTabs')+'<div id="paintBox"></div>'+row('<input type="color" aria-label="Выбрать цвет" id="color"><input id="hex" aria-label="HEX" maxlength="7">'+(k==='bg'||k==='fill'&&o?btn('color:none','Без цвета'):'')+(k==='fill'?btn('color:gradient','Градиент'):''),'wrap'),true)
+ makePalette($('paintBox'),false)
  $('color').oninput=e=>color(e.target.value)
  $('hex').oninput=e=>{let v=e.target.value.replace('#','');if(/^[0-9a-f]{6}$/i.test(v))color('#'+v)}
- color(c,true)
+ color(paintValue(k),true)
 }
 function color(c,init=false){
- if(!init){
- if(mode==='bg')doc.bg=c
- else if(mode==='ink')ink=c
- else if(obj()){for(const target of chosen())target[mode]=c;if(mode==='stroke'&&!obj().sw)obj().sw=weight}
- else fill=c
- }
+ if(!init)setPaint(mode,c)
  if(typeof c==='string'&&c.startsWith('#'))$('color').value=c
  $('hex').value=typeof c==='string'&&c.startsWith('#')?c:''
  sheet.querySelectorAll('.swatch').forEach(b=>b.classList.toggle('chosen',b.dataset.act==='color:'+c))
  draw()
 }
 const numValue=()=>mode==='weight'?weight:mode==='r'?obj().r[Math.max(0,corner)]:obj()[mode]
-function bounds(){
+function bounds(key=mode){
  const o=obj()
- return mode==='r'?[0,Math.floor(Math.min(o.w,o.h)*50)/100]:mode==='o'?[0,100]:mode==='weight'?[.1,500]:mode==='sw'?[0,500]:['w','h'].includes(mode)?[1,50000]:[-50000,50000]
+ return key==='r'?[0,Math.floor(Math.min(o.w,o.h)*50)/100]:key==='o'?[0,100]:key==='weight'?[.1,500]:key==='sw'?[0,500]:['w','h'].includes(key)?[1,50000]:[-50000,50000]
 }
 function numberTo(n){
  if(!Number.isFinite(n))return
@@ -835,6 +888,10 @@ function run(action){
  case 'editText':return textPanel(null)
  case 'bold':return $('bold').classList.toggle('active')
  case 'field':return ['w','h'].includes(k)?openSize(k):field(k)
+ case 'palette':
+  paletteId=k
+  try{localStorage.setItem('viktor.palette',k)}catch{}
+  return colors(mode,o)
  case 'color':return k==='gradient'?gradientPanel(o?o.fill:fill,true):color(k)
  case 'solid':case 'kind':case 'reverse':case 'addStop':case 'delStop':return gradAction(a,k)
  case 'step':step=i;return numeric(mode)
@@ -845,6 +902,77 @@ function run(action){
  refresh()
 }
 // Keep focus until activation so hiding the phone keyboard cannot shift a button away.
+// Keep the original button mounted until release so pointer capture survives a redraw.
+let scrub=null,skipClick=false
+function updateCards(){
+ const o=obj()
+ if(mode==='props'&&o)for(const button of sheet.querySelectorAll('.grid button')){
+  button.querySelector('strong').innerHTML=propertyValue(o,button.dataset.act.slice(6))
+ }
+}
+function beginScrub(e){
+ if(scrub){e.stopPropagation();e.preventDefault();return}
+ skipClick=false
+ const b=e.target.closest('.grid button[data-act^="field:"],#context button[data-act^="field:"]')
+ if(!b||e.button!==0||e.isPrimary===false&&e.isTrusted)return
+ const k=b.dataset.act.slice(6)
+ b.setPointerCapture(e.pointerId)
+ scrub={b,k,id:e.pointerId,x:e.clientX,y:e.clientY,paint:['fill','stroke','ink'].includes(k)}
+}
+function moveScrub(e){
+ const s=scrub
+ if(!s||e.pointerId!==s.id)return
+ const {x,y,b,k,paint}=s,dx=e.clientX-x,dy=e.clientY-y
+ if(!s.popup){
+  if(Math.hypot(dx,dy)<6)return
+  if(!paint&&Math.abs(dy)>Math.abs(dx)){scrub=null;skipClick=true;return}
+  s.before=clone(doc);s.tools={fill,ink,weight}
+  s.items=chosen().map(o=>[o,clone(o)])
+  b.classList.add('scrubbing')
+  const p=s.popup=document.createElement('div')
+  p.id='scrubTip';p.innerHTML='<strong></strong>'
+  document.body.append(p)
+  if(paint){
+   s.box=document.createElement('div');p.append(s.box);makePalette(s.box,true)
+  }
+  p.style.left=clamp(x-p.offsetWidth/2,8,innerWidth-p.offsetWidth-8)+'px'
+  p.style.top=clamp(y-p.offsetHeight+(paint?s.box.offsetHeight/2+8:-48),8,innerHeight-p.offsetHeight-8)+'px'
+ }
+ const tip=s.popup.firstChild
+ if(paint){
+  const c=sample(s.box,e)
+  setPaint(k,c);tip.innerHTML=chip(c)+c.toUpperCase()
+ }else{
+  const delta=Math.sign(dx)*Math.max(0,Math.abs(dx)-5)
+  const amount=delta*({sw:.1,weight:.1,o:.5,a:1}[k]||1/scale)
+  const value=n=>rd(clamp(n+amount,...bounds(k)))
+  if(k==='weight')weight=value(s.tools.weight)
+  for(const [o,old] of s.items){
+   if(k==='r')o.r=old.r.map(value)
+   else if(k==='w'||k==='h')resizeItem(o,k==='w'?value(old.w):old.w,k==='h'?value(old.h):old.h,old.r)
+   else if(k!=='weight')o[k]=value(old[k])
+  }
+  tip.textContent=labels[k]+'  '+(k==='weight'?weight+' px':k==='r'?[...new Set(obj().r)].join(' / '):propertyValue(obj(),k))
+ }
+ updateCards();draw()
+}
+function endScrub(e,cancel=false){
+ const s=scrub
+ if(!s||e&&e.pointerId!==s.id)return
+ scrub=null
+ if(!s.popup)return
+ skipClick=true;s.popup.remove();s.b.classList.remove('scrubbing')
+ if(cancel){
+  doc=s.before;({ink,fill,weight}=s.tools);updateCards();refresh()
+ }else commit(s.before)
+}
+document.addEventListener('pointerdown',beginScrub,true)
+document.addEventListener('pointermove',moveScrub)
+document.addEventListener('pointerup',e=>endScrub(e))
+for(const name of ['pointercancel','lostpointercapture'])document.addEventListener(name,e=>endScrub(e,true))
+document.addEventListener('click',e=>{
+ if(scrub||skipClick&&e.detail){e.preventDefault();e.stopImmediatePropagation()}
+},true)
 document.addEventListener('pointerdown',e=>{
  const button=e.target.closest('button[data-act]')
  if(button&&document.activeElement?.matches('input,textarea'))e.preventDefault()
@@ -861,10 +989,12 @@ document.addEventListener('click',e=>{
  run(action)
 })
 window.addEventListener('blur',()=>{
+ endScrub(null,true)
  if(gradPointer)gradientEnd({pointerId:gradPointer.id},true)
  if(gesture){fingers.clear();rollback();refresh()}
 })
 document.addEventListener('keydown',e=>{
+ if(scrub){if(e.key==='Escape')endScrub(null,true);return}
  if(e.key==='Escape'){if(mode)run('back');else{draft=null;selectIds();choose('select')}return}
  if(e.target.tagName==='INPUT'){if(e.key==='Enter'){e.target.blur();if($('sheet').querySelector('[data-act=apply]'))run('apply')}return}
  if(mode)return

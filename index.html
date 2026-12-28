@@ -97,6 +97,21 @@ input[type=color]{padding:4px;width:60px}
 #gradHint{display:block;text-align:center;margin:3px 0}
 #sheet:has(#gradPanel){max-height:58dvh}
 @media(max-width:355px){#sheet .gradTabs button{padding:0 3px;font-size:12px}.gradRow{font-size:13px;grid-template-columns:106px 1fr 41px}}
+
+button[data-act^="field:"]{touch-action:pan-y;cursor:ew-resize;-webkit-touch-callout:none}
+button:is([data-act="field:fill"],[data-act="field:stroke"],[data-act="field:ink"]){touch-action:none;cursor:crosshair}
+#sheet .grid button[data-act^="field:"]{flex-wrap:wrap;gap:2px 6px;white-space:nowrap;overflow-wrap:normal;padding:6px 10px;font-variant-numeric:tabular-nums}
+.grid button[data-act] strong{max-width:100%;margin-left:auto;display:flex}
+#sheet .grid button.scrubbing,#context button.scrubbing{background:#eeeaff;box-shadow:inset 0 0 0 2px var(--accent);opacity:1}
+#sheet .paletteTabs button{flex:1;padding:0 3px;font-size:14px}
+#paintBox,#scrubTip>div{position:relative;margin:8px 0}
+#paintBox.canvas{height:auto}
+#paintBox canvas,#scrubTip canvas{display:block;width:100%;height:clamp(90px,15dvh,150px);border-radius:11px;touch-action:none;box-shadow:0 0 0 1px #0001}
+canvas+i{position:absolute;width:18px;height:18px;border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px #0007;transform:translate(-50%,-50%);pointer-events:none}
+#scrubTip{position:fixed;z-index:100;pointer-events:none;background:white;padding:8px 12px;border-radius:16px;box-shadow:0 5px 32px #14133933;max-width:95vw}
+#scrubTip strong{display:flex;align-items:center;justify-content:center;gap:9px;font-size:15px;min-width:135px;font-variant-numeric:tabular-nums}
+#scrubTip>div{width:min(85vw,375px);margin-bottom:2px}
+#scrubTip .swatch{min-height:32px}
 </style>
 </head>
 <body>
@@ -110,5 +125,5 @@ input[type=color]{padding:4px;width:60px}
 <div id="toast" role="status" hidden></div></main>
 <footer><div id="context"></div><nav></nav><section id="sheet" hidden></section></footer>
 </div>
-<script src="studio.js?v=5"></script>
+<script src="studio.js?v=6"></script>
 </body></html>
