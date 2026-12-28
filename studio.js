@@ -212,8 +212,10 @@ function shape(o,live){
  else if(type==='triangle')d=path([[w/2,0],[w,h],[0,h]],true)
  else if(type==='star')d=path(Array.from({length:10},(_,i)=>{let angle=i*Math.PI/5,r=i%2?.22:.5;return [w*(.5+r*Math.sin(angle)),h*(.5-r*Math.cos(angle))]}),true)
  else{
- let [a,b,c,e]=o.r.map(r=>Math.min(w/2,h/2,r))
- d='M'+a+' 0H'+(w-b)+'Q'+w+' 0 '+w+' '+b+'V'+(h-c)+'Q'+w+' '+h+' '+(w-c)+' '+h+'H'+e+'Q0 '+h+' 0 '+(h-e)+'V'+a+'Q0 0 '+a+' 0Z'
+ const [a,b,c,e]=o.r.map(r=>clamp(r,0,Math.min(w,h)/2))
+ const arc=(r,x,y)=>r?'A'+r+' '+r+' 0 0 1 '+x+' '+y:''
+ d='M'+a+' 0H'+(w-b)+arc(b,w,b)+'V'+(h-c)+arc(c,w-c,h)+
+   'H'+e+arc(e,0,h-e)+'V'+a+arc(a,a,0)+'Z'
  }
  body='<path d="'+d+'"/>'
  }
@@ -923,23 +925,23 @@ function moveScrub(e){
  const s=scrub
  if(!s||e.pointerId!==s.id)return
  const {x,y,b,k,paint}=s,dx=e.clientX-x,dy=e.clientY-y
- if(!s.popup){
+ if(!s.before){
   if(Math.hypot(dx,dy)<6)return
   if(!paint&&Math.abs(dy)>Math.abs(dx)){scrub=null;skipClick=true;return}
   s.before=clone(doc);s.tools={fill,ink,weight}
   s.items=chosen().map(o=>[o,clone(o)])
   b.classList.add('scrubbing')
-  const p=s.popup=document.createElement('div')
-  p.id='scrubTip';p.innerHTML='<strong></strong>'
-  document.body.append(p)
   if(paint){
+   const p=s.popup=document.createElement('div')
+   p.id='scrubTip';p.innerHTML='<strong></strong>'
+   document.body.append(p)
    s.box=document.createElement('div');p.append(s.box);makePalette(s.box,true)
+   p.style.left=clamp(x-p.offsetWidth/2,8,innerWidth-p.offsetWidth-8)+'px'
+   p.style.top=clamp(y-p.offsetHeight+s.box.offsetHeight/2+8,8,innerHeight-p.offsetHeight-8)+'px'
   }
-  p.style.left=clamp(x-p.offsetWidth/2,8,innerWidth-p.offsetWidth-8)+'px'
-  p.style.top=clamp(y-p.offsetHeight+(paint?s.box.offsetHeight/2+8:-48),8,innerHeight-p.offsetHeight-8)+'px'
  }
- const tip=s.popup.firstChild
  if(paint){
+  const tip=s.popup.firstChild
   const c=sample(s.box,e)
   setPaint(k,c);tip.innerHTML=chip(c)+c.toUpperCase()
  }else{
@@ -952,7 +954,10 @@ function moveScrub(e){
    else if(k==='w'||k==='h')resizeItem(o,k==='w'?value(old.w):old.w,k==='h'?value(old.h):old.h,old.r)
    else if(k!=='weight')o[k]=value(old[k])
   }
-  tip.textContent=labels[k]+'  '+(k==='weight'?weight+' px':k==='r'?[...new Set(obj().r)].join(' / '):propertyValue(obj(),k))
+  if(!mode){
+   const label=k==='weight'?weight+' px':k==='r'?'◜ '+rd(obj().r[0]):propertyValue(obj(),k)
+   b.querySelector('span').textContent=label
+  }
  }
  updateCards();draw()
 }
@@ -960,8 +965,8 @@ function endScrub(e,cancel=false){
  const s=scrub
  if(!s||e&&e.pointerId!==s.id)return
  scrub=null
- if(!s.popup)return
- skipClick=true;s.popup.remove();s.b.classList.remove('scrubbing')
+ if(!s.before)return
+ skipClick=true;s.popup?.remove();s.b.classList.remove('scrubbing')
  if(cancel){
   doc=s.before;({ink,fill,weight}=s.tools);updateCards();refresh()
  }else commit(s.before)
