@@ -556,7 +556,10 @@ function selection(o){
 }
 function draw(){
  const W=stage.clientWidth,H=stage.clientHeight,wide=innerWidth>=760
- let top=H<300?0:56,bottom=wide?document.querySelector('footer').offsetHeight+30:0
+ const portraitDock=!mode&&matchMedia('(orientation:portrait)').matches
+ const bottom=portraitDock?Math.ceil(stage.getBoundingClientRect().bottom-nav.parentElement.getBoundingClientRect().top)+8:wide?nav.parentElement.offsetHeight+30:0
+ const top=H<300?0:56
+ $('toast').style.bottom=portraitDock?bottom+'px':''
  scale=Math.max(.001,Math.min((W-(wide?110:32))/doc.w,Math.max(60,H-top-bottom-36)/doc.h))*zoom
  offset=[(W-doc.w*scale)/2+pan[0],(H+top-bottom-doc.h*scale)/2+pan[1]]
  const [x,y]=offset
@@ -584,6 +587,7 @@ function refresh(){
  $('actions').children[0].disabled=!!mode||(!historyBack.length&&!draft)
  $('actions').children[1].disabled=!!mode||!historyNext.length||!!draft
  const o=obj(),ctx=$('context')
+ nav.parentElement.classList.toggle('dock',!mode)
  nav.hidden=ctx.hidden=!!mode;sheet.hidden=!mode
  nav.innerHTML=['select','frame','pencil','pen','shapes','text','hand'].map(k=>btn('tool:'+k,names[k],k,(k===tool||k==='shapes'&&['rect','ellipse','star','line','triangle'].includes(tool))?'active':'')).join('')
  if(!mode){
@@ -625,7 +629,7 @@ async function checkRelease(){
   if(!response.ok||!panel.isConnected)return
   const html=await response.text()
   const version=Number(html.match(/studio[.]js[?]v=([0-9]+)/)?.[1])
-  if(version>8&&panel.isConnected&&storageOK){
+  if(version>9&&panel.isConnected&&storageOK){
    const b=document.createElement('button')
    b.className='active';b.textContent='Обновить Виктор'
    b.onclick=()=>{url.searchParams.delete('check');url.searchParams.set('v',version);location.replace(url)}
@@ -634,7 +638,7 @@ async function checkRelease(){
  }catch{}
 }
 function projects(){
- openPanel('projects','Проекты · 0.8',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.9',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
  checkRelease()
 }
 function canvasPanel(fresh){
