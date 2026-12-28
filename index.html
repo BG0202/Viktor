@@ -69,6 +69,16 @@ input[type=color]{padding:4px;width:60px}
 @media(min-width:760px){header{padding:10px 22px;gap:8px}#status{inset:18px 22px auto}footer{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);width:560px;border-radius:23px;box-shadow:var(--shadow);padding:3px 8px}#sheet{max-height:43dvh}main{padding-bottom:150px}#toast{bottom:155px}}
 @media(max-width:370px){header{padding-inline:4px}#context button{padding:0 5px;min-width:39px}#brand{font-size:18px}nav button{font-size:11px}#sheet{padding-inline:8px}.grid button{font-size:14px;padding:6px}}
 @media(max-height:500px){#sheet{max-height:65dvh}nav button{height:44px}nav button span{display:none}header{padding-block:2px}}
+#measure{position:absolute;touch-action:none;background:transparent;color:white;font-size:14px;font-weight:600;letter-spacing:.1px;font-variant-numeric:tabular-nums;padding:0 12px;isolation:isolate}
+#measure:before{content:'';position:absolute;inset:7px 0;background:#593adf;border-radius:8px;box-shadow:0 2px 6px #28107430;z-index:-1}
+.dim{flex:1;min-width:0;background:var(--soft);border:2px solid transparent;padding:6px 9px 3px;border-radius:14px}
+.dim.current{border-color:var(--accent);background:#f5f3ff}
+.dim.current small{color:var(--accent)}
+.dim input{font-size:21px;font-weight:600;padding:3px 0;min-height:36px;background:none;outline:0}
+.dim input[aria-invalid=true]{color:#cc2446}
+.spread button{flex:1}
+.spread button:first-child,.spread button:last-child{font-size:23px}
+#unitBar small{margin-left:auto}
 </style>
 </head>
 <body>
@@ -78,9 +88,9 @@ input[type=color]{padding:4px;width:60px}
 <div class="grow"></div><div class="row" id="actions"></div>
 </header>
 <main><svg id="stage" xmlns="http://www.w3.org/2000/svg" aria-label="Холст"></svg>
-<div id="status"><button id="file" data-act="projects"><span id="name"></span></button><button id="zoom" data-act="zoom"></button></div>
+<button id="measure" data-act="dimensions" hidden></button><div id="status"><button id="file" data-act="projects"><span id="name"></span></button><button id="zoom" data-act="zoom"></button></div>
 <div id="toast" role="status" hidden></div></main>
 <footer><div id="context"></div><nav></nav><section id="sheet" hidden></section></footer>
 </div>
-<script src="studio.js?v=3"></script>
+<script src="studio.js?v=4"></script>
 </body></html>

@@ -221,9 +221,139 @@ function shape(o,live){
 }
 const gradient='<defs><linearGradient id="warm" x2="100%" y2="95%"><stop stop-color="#ffb046"/><stop offset=".52" stop-color="#ff5b32"/><stop offset="1" stop-color="#f23179"/></linearGradient></defs>'
 const content=live=>gradient+'<rect width="'+doc.w+'" height="'+doc.h+'" fill="'+doc.bg+'"/>'+doc.items.filter(o=>!o.hidden).map(o=>shape(o,live)).join('')
-const svgFile=()=>'<svg xmlns="http://www.w3.org/2000/svg" width="'+doc.w+'" height="'+doc.h+'" viewBox="0 0 '+doc.w+' '+doc.h+'">'+content(false)+'</svg>'
+const svgDimension=(n,physical)=>physical&&unit()==='mm'?Number((n/perUnit('mm')).toFixed(6))+'mm':Math.round(n)
+const svgFile=(physical=true)=>'<svg xmlns="http://www.w3.org/2000/svg" width="'+svgDimension(doc.w,physical)+'" height="'+svgDimension(doc.h,physical)+'" viewBox="0 0 '+doc.w+' '+doc.h+'">'+content(false)+'</svg>'
 const screenPt=([x,y])=>[offset[0]+x*scale,offset[1]+y*scale]
 const dot=([x,y],k,r=6,color='white')=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+color+'" stroke="#6146ec" stroke-width="2"/><circle cx="'+x+'" cy="'+y+'" r="16" fill="transparent" data-h="'+k+'"/>'
+// SVG uses 96 document pixels per inch. Zoom never enters these conversions.
+const unit=()=>doc.unit==='mm'?'mm':'px'
+const unitText=u=>u==='mm'?'мм':'px'
+const perUnit=u=>u==='mm'?96/25.4:1
+const display=(n,u=unit())=>String(rd(n/perUnit(u))).replace('.',',')
+const sizeText=o=>display(o.w)+' × '+display(o.h)+' '+unitText(unit())
+const dimensions=()=>selectionIds.size>1?frameFor(chosen()):obj()
+const readNumber=s=>Number(s.trim().replace(',','.'))
+const units=u=>['px','mm'].map(v=>btn('units:'+v,unitText(v),'',v===u?'active':'')).join('')
+function placeSize(W,H,bottom){
+ const el=$('measure'),o=dimensions()
+ el.hidden=!o||!!mode||tool!=='select'||!!draft||gesture?.kind==='box'
+ if(el.hidden)return
+ const points=corners(o).map(screenPt),ys=points.map(p=>p[1])
+ const top=Math.min(...ys),low=Math.max(...ys),cx=screenPt([o.x,o.y])[0]
+ const limit=H-bottom-46
+ let y=low+17
+ if(y>limit)y=top-82>=54?top-82:limit
+ const spin=screenPt(world(o,o.w/2,-34/scale))
+ if(Math.abs(spin[1]-y-22)<33&&Math.abs(spin[0]-cx)<88&&y+40<limit)y+=40
+ el.textContent=sizeText(o)
+ el.style.left=clamp(cx-el.offsetWidth/2,5,W-el.offsetWidth-5)+'px'
+ el.style.top=clamp(y,Math.min(54,limit),limit)+'px'
+}
+function edges(o,pt){
+ const {w,h}=o
+ const mid=(k,x,y,horizontal)=>{
+  const [u,v]=pt(x,y)
+  return '<g transform="translate('+u+' '+v+') rotate('+(o.a+(horizontal?0:90))+')"><rect x="-8" y="-3.5" rx="3.5" width="16" height="7" stroke="#6146ec" stroke-width="1.6" fill="white"/><rect x="-16" y="-13" width="32" height="26" fill="transparent" data-h="'+k+'"/></g>'
+ }
+ return (w*scale>=54?mid('top',w/2,0,true)+mid('bottom',w/2,h,true):'')+
+ (h*scale>=54?mid('left',0,h/2,false)+mid('right',w,h/2,false):'')
+}
+const edgeAxes={left:[-1,0],right:[1,0],top:[0,-1],bottom:[0,1]}
+function stretch(g,x,y){
+ const q=g.o,[sx,sy]=edgeAxes[g.kind]
+ const [dx,dy]=rotate([x-g.start[0],y-g.start[1]],-q.a)
+ const w=Math.max(.01,q.w+sx*dx),h=Math.max(.01,q.h+sy*dy)
+ if(g.targets){
+  const center=world(q,(1-sx)*q.w/2,(1-sy)*q.h/2)
+  scaleSet(g.targets,center,sx?w/q.w:h/q.h)
+ }else{
+  const [u,v]=rotate([sx*(w-q.w)/2,sy*(h-q.h)/2],q.a)
+  const o=obj()
+  o.x=q.x+u;o.y=q.y+v
+  resizeItem(o,w,h,q.r)
+ }
+}
+function resizeItem(o,w,h,r){
+ o.w=w;o.h=h;o.r=r.map(n=>Math.min(n,w/2,h/2))
+}
+function scaleSet(targets,[cx,cy],factor){
+ for(const [o,old] of targets){
+  o.x=cx+(old.x-cx)*factor;o.y=cy+(old.y-cy)*factor
+  o.w=old.w*factor;o.h=old.h*factor;o.sw=old.sw*factor
+  o.r=old.r.map(r=>r*factor)
+ }
+}
+let sizing,canvasUnit,canvasPixels
+function openSize(axis='w'){
+ backMode=mode;snapshot=clone(doc)
+ const items=chosen()
+ sizing={axis,locked:items.length>1,group:items.length>1,original:clone(dimensions()),targets:items.map(o=>[o,clone(o)])}
+ step=1
+ sizePanel()
+}
+function adjustSize(k,value){
+ const {original,targets,group,locked}=sizing
+ const n=value*perUnit(unit())
+ if(!Number.isFinite(n)||n<.001||n>50000)return false
+ if(group)scaleSet(targets,[original.x,original.y],n/original[k])
+ else{
+  const o=obj(),other=k==='w'?'h':'w'
+  const otherValue=locked?n*sizing.ratio[k]:o[other]
+  if(otherValue<.001||otherValue>50000)return false
+  resizeItem(o,k==='w'?n:otherValue,k==='h'?n:otherValue,targets[0][1].r)
+ }
+ return true
+}
+function sizePanel(){
+ const {axis,group,locked}=sizing
+ const input=k=>'<label class="dim"><small>'+labels[k]+'</small><input inputmode="decimal" id="dim'+k+'" aria-label="'+labels[k]+'" value="'+display(dimensions()[k])+'"></label>'
+ const lockIcon=locked?'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3':'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0'
+ symbols.lock=lockIcon
+ openPanel('dimensions',group?'Размер выделения':'Размеры',
+ row(input('w')+(group?'<span>×</span>':ico('lock','Сохранять пропорции','lock',locked?'active':''))+input('h'))+
+ row(btn('nudge:-1','−')+units(unit())+btn('nudge:1','+'),'spread')+
+ '<svg id="ruler"></svg>'+row('<small>Шаг</small>'+[.1,1,10].map(s=>btn('dimstep:'+s,String(s).replace('.',','),'',s===step?'active':'')).join('')+btn('restoreDim','Сброс'),'wrap')+
+ '<small>'+(group?'Пропорции выделения сохраняются. ':'')+'96 px = 25,4 мм</small>',true)
+ for(const k of ['w','h']){
+  const input=$('dim'+k)
+  input.onfocus=()=>{sizing.axis=k;input.select();sizeTicks()}
+  input.oninput=()=>{
+   const valid=adjustSize(k,readNumber(input.value))
+   input.setAttribute('aria-invalid',!valid)
+   if(valid){const other=k==='w'?'h':'w';$('dim'+other).value=display(dimensions()[other]);sizeTicks();draw()}
+  }
+  input.onblur=()=>{if(input.getAttribute('aria-invalid')!=='true')input.value=display(dimensions()[k])}
+ }
+ const r=$('ruler')
+ let x,start
+ r.onpointerdown=e=>{document.activeElement?.blur();r.setPointerCapture(e.pointerId);x=e.clientX;start=dimensions()[sizing.axis]/perUnit(unit())}
+ r.onpointermove=e=>{if(r.hasPointerCapture(e.pointerId))setDim(start+Math.round((x-e.clientX)/12)*step)}
+ sizeTicks()
+}
+function setDim(value){
+ if(!adjustSize(sizing.axis,Math.max(.01,value)))return
+ for(const k of ['w','h']){
+  $('dim'+k).value=display(dimensions()[k]);$('dim'+k).removeAttribute('aria-invalid')
+ }
+ sizeTicks();draw()
+}
+function sizeTicks(){
+ const k=sizing.axis
+ for(const a of ['w','h'])$('dim'+a).parentElement.classList.toggle('current',a===k)
+ ticks(dimensions()[k]/perUnit(unit()),0,50000/perUnit(unit()))
+}
+function parseCanvas(){
+ return ['cw','ch'].map((key,i)=>{
+  const s=$(key).value
+  return s===display(canvasPixels[i],canvasUnit)?canvasPixels[i]:readNumber(s)*perUnit(canvasUnit)
+ })
+}
+function showCanvasUnits(u){
+ canvasUnit=u
+ $('cw').value=display(canvasPixels[0],u);$('ch').value=display(canvasPixels[1],u)
+ $('unitBar').innerHTML=units(u)+'<small>96 px = 25,4 мм</small>'
+}
+
 function selection(o){
  if(!o||o.hidden||draft||!['select','nodes'].includes(tool)||mode)return ''
  const pt=(x,y)=>screenPt(world(o,x,y)),w=o.w,h=o.h
@@ -237,7 +367,7 @@ function selection(o){
  return handles+pts.map(([x,y],i)=>dot(pt(x,y),'n'+i,5,node===i?'#6146ec':'white')).join('')
  }
  let pts=[[0,0],[w,0],[w,h],[0,h]].map(p=>pt(...p)),top=pt(w/2,0),spin=pt(w/2,-34/scale)
- return '<polygon points="'+pts.join(' ')+'" pointer-events="none" fill="none" stroke="#6747ff" stroke-width="1.6"/><path d="M'+top+'L'+spin+'" stroke="#6747ff"/>'+pts.map((p,i)=>dot(p,i)).join('')+dot(spin,'rotate',7,'#6146ec')
+ return '<polygon points="'+pts.join(' ')+'" pointer-events="none" fill="none" stroke="#6747ff" stroke-width="1.6"/><path d="M'+top+'L'+spin+'" stroke="#6747ff"/>'+edges(o,pt)+pts.map((p,i)=>dot(p,i)).join('')+dot(spin,'rotate',7,'#6146ec')
 }
 function draw(){
  const W=stage.clientWidth,H=stage.clientHeight,wide=innerWidth>=760
@@ -254,6 +384,7 @@ function draw(){
  }else temp=shape(draft,false)
  }
  stage.innerHTML='<defs><clipPath id="paper"><rect width="'+doc.w+'" height="'+doc.h+'"/></clipPath><pattern id="checks" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="white"/><path d="M0 0h8v8H0ZM8 8h8v8H8Z" fill="#eeeef4"/></pattern></defs><rect x="'+x+'" y="'+y+'" width="'+doc.w*scale+'" height="'+doc.h*scale+'" fill="url(#checks)" style="filter:drop-shadow(0 4px 10px #2725431c)"/><g transform="translate('+x+' '+y+') scale('+scale+')"><g clip-path="url(#paper)">'+content(true)+temp+'</g>'+guide.join('')+'</g>'+overlay()
+ placeSize(W,H,bottom)
  $('zoom').innerHTML=icon('fit',17)+Math.round(scale*100)+'%'
 }
 const ico=(k,label,i=k,cls='')=>btn(k,'',i,cls,label)
@@ -274,7 +405,7 @@ function refresh(){
  if(tool==='frame')ctx.innerHTML='<span>Обведи объекты по диагонали</span>'+btn('all','Все')
  else if(tool==='select'&&selectionIds.size>1)ctx.innerHTML='<strong>×'+selectionIds.size+'</strong>'+chipBtn('fill',chosen().every(t=>t.fill===o.fill)?o.fill:'mixed')+btn('field:o',chosen().every(t=>t.o===o.o)?o.o+'%':'— %','','','Непрозрачность')+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+ico('clear','Снять выделение','close')
  else if(tool==='select'&&o)ctx.innerHTML=btn('props','Свойства','props','active')+chipBtn('fill',o.fill)+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+(o.type==='text'?ico('editText','Изменить текст','text'):o.pts?ico('nodes','Править узлы'):o.type==='rect'?btn('field:r','◜ '+rd(o.r[0]),'','','Скругление'):btn('field:a',o.a+'°'))
- else if(tool==='select')ctx.innerHTML=btn('new','Новый холст','plus','active')+'<div class="grow" style="max-width:90px"></div>'+btn('canvas',doc.w+' × '+doc.h,'props')
+ else if(tool==='select')ctx.innerHTML=btn('new','Новый холст','plus','active')+'<div class="grow" style="max-width:90px"></div>'+btn('canvas',sizeText(doc),'props')
  else if(tool==='nodes')ctx.innerHTML='<span>Тяни узлы</span>'+btn('removePoint','Удалить узел')+ico('tool:select','Готово','ok','primary')
  else if(tool==='pen'&&draft)ctx.innerHTML=ico('abort','Сбросить','close')+btn('openPath','Линия')+btn('closedPath','Замкнуть','','primary')
  else ctx.innerHTML='<span>'+(hints[tool]||names[tool]+' · потяни')+'</span>'+(['pencil','pen','line'].includes(tool)?chipBtn('ink',ink)+btn('field:weight',weight+' px'):tool==='text'||tool==='hand'?'':chipBtn('fill',fill))
@@ -293,16 +424,18 @@ function properties(){
  let o=obj();if(!o)return closePanel()
  const keys=['w','h','x','y','a',...(o.type==='rect'?['r']:[]),'fill','o','stroke','sw']
  openPanel('props',names[o.type],(o.type==='text'?row(btn('editText','Изменить текст','text')):'')+'<div class="grid">'+keys.map(k=>{
- let value=['stroke','fill'].includes(k)?chip(o[k]):k==='r'?new Set(o.r).size>1?'Разные':o.r[0]:o[k]+(k==='a'?'°':k==='o'?'%':'')
+ let value=['w','h'].includes(k)?display(o[k])+' '+unitText(unit()):['stroke','fill'].includes(k)?chip(o[k]):k==='r'?new Set(o.r).size>1?'Разные':o.r[0]:o[k]+(k==='a'?'°':k==='o'?'%':'')
  return '<button data-act="field:'+k+'"><small>'+labels[k]+'</small><strong>'+value+'</strong></button>'
  }).join('')+'</div>')
 }
 function projects(){
- openPanel('projects','Проекты',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+p.w+' × '+p.h+'</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
 }
 function canvasPanel(fresh){
  creating=fresh
- openPanel('canvas',fresh?'Новый холст':'Настройки холста',row('<input id="title" aria-label="Название" maxlength="70" value="'+(fresh?'Без названия '+library.length:esc(doc.title))+'">')+row('<input id="cw" aria-label="Ширина" inputmode="numeric" value="'+(fresh?1080:doc.w)+'"> × <input id="ch" aria-label="Высота" inputmode="numeric" value="'+(fresh?1080:doc.h)+'"> px')+row(btn('size:1080,1080','1:1')+btn('size:1080,1350','4:5')+btn('size:1080,1920','9:16')+btn('size:1920,1080','16:9'))+(!fresh?row(btn('field:bg','Фон холста')+chip(doc.bg)):'')+'<small>Размеры от 16 до 4096 px</small>',true)
+ canvasUnit=unit();canvasPixels=fresh?[1080,1080]:[doc.w,doc.h]
+ openPanel('canvas',fresh?'Новый холст':'Настройки холста',row('<input id="title" aria-label="Название" maxlength="70" value="'+(fresh?'Без названия '+library.length:esc(doc.title))+'">')+row('<input id="cw" aria-label="Ширина" inputmode="decimal" value="'+(fresh?1080:doc.w)+'"> × <input id="ch" aria-label="Высота" inputmode="decimal" value="'+(fresh?1080:doc.h)+'">')+'<div class="row" id="unitBar"></div>'+row(btn('size:1080,1080','1:1')+btn('size:1080,1350','4:5')+btn('size:1080,1920','9:16')+btn('size:1920,1080','16:9'))+(!fresh?row(btn('field:bg','Фон холста')+chip(doc.bg)):'')+'<small>Размеры от 16 до 4096 px</small>',true)
+ showCanvasUnits(canvasUnit)
 }
 function layers(){
  const list=doc.items.map((o,i)=>row(ico('hide:'+i,o.hidden?'Показать':'Скрыть',o.hidden?'hide':'eye')+btn('pick:'+i,o.text||names[o.type],o.type,'grow '+(selectionIds.has(o.id)?'active':''))+(i<doc.items.length-1?ico('up:'+i,'Выше','up'):'<div style="width:44px"></div>')+(i?ico('down:'+i,'Ниже','down'):'<div style="width:44px"></div>'))).reverse()
@@ -316,7 +449,7 @@ function textPanel(pt){
 }
 let oldInk,oldFill,oldWeight
 function field(k){
- if(mode==='canvas')canvasValues={cw:$('cw').value,ch:$('ch').value,title:$('title').value}
+ if(mode==='canvas')canvasValues={u:canvasUnit,px:canvasPixels,cw:$('cw').value,ch:$('ch').value,title:$('title').value}
  backMode=mode;snapshot=clone(doc);oldInk=ink;oldFill=fill;oldWeight=weight
  const o=obj()
  corner=k==='r'&&new Set(o.r).size>1?0:-1;step=1
@@ -356,7 +489,10 @@ function numberTo(n){
 function syncNumber(){
  const v=numValue();$('num').value=v;draw()
  if(mode==='o'){$('slider').value=v;return}
- const mid=$('ruler').clientWidth/2,[lo,hi]=bounds()
+ ticks(v,...bounds())
+}
+function ticks(v,lo,hi){
+ const mid=$('ruler').clientWidth/2
  let ticks=''
  for(let i=-30;i<=30;i++){
  const j=Math.round(v/step)+i,x=mid+(j-v/step)*12
@@ -385,20 +521,23 @@ function numeric(k){
  syncNumber()
 }
 function finishPanel(ok){
+ if(ok&&mode==='dimensions'&&sheet.querySelector('[aria-invalid=true]')){
+  toast('Укажи положительный размер до 50 000 px');return
+ }
  if(snapshot){
  let old=snapshot,back=backMode
  if(!ok){doc=old;ink=oldInk;fill=oldFill;weight=oldWeight}
  closePanel();if(ok)commit(old)
  if(back==='props')properties()
  if(back==='layers')layers()
- if(back==='canvas'){canvasPanel(false);for(const k of ['cw','ch','title'])$(k).value=canvasValues[k]}
+ if(back==='canvas'){canvasPanel(false);canvasPixels=canvasValues.px;showCanvasUnits(canvasValues.u);for(const k of ['cw','ch','title'])$(k).value=canvasValues[k]}
  return
  }
  if(ok&&mode==='canvas'){
- let w=Number($('cw').value),h=Number($('ch').value),title=$('title').value.trim()||'Без названия'
- if(![w,h].every(n=>Number.isInteger(n)&&n>=16&&n<=4096))return toast('Укажи размер от 16 до 4096 px')
- if(creating)return switchDoc(empty(title,w,h))
- change(()=>{Object.assign(doc,{w,h,title});fit()})
+ const [w,h]=parseCanvas(),title=$('title').value.trim()||'Без названия'
+ if(![w,h].every(n=>Number.isFinite(n)&&n>=16-1e-6&&n<=4096+1e-6))return toast('Укажи размер от 16 до 4096 px')
+ if(creating)return switchDoc({...empty(title,w,h),unit:canvasUnit})
+ change(()=>{Object.assign(doc,{w,h,title,unit:canvasUnit});fit()})
  }
  if(ok&&mode==='text'){
  let text=$('words').value.trim(),font=$('font').value,bold=$('bold').classList.contains('active')
@@ -415,7 +554,7 @@ function finishPanel(ok){
  closePanel()
 }
 async function download(format){
- let blob=new Blob([svgFile()],{type:'image/svg+xml;charset=utf-8'})
+ let blob=new Blob([svgFile(format==='svg')],{type:'image/svg+xml;charset=utf-8'})
  if(format!=='svg'){
  const url=URL.createObjectURL(blob),im=new Image();im.src=url
  try{await im.decode()}finally{URL.revokeObjectURL(url)}
@@ -470,13 +609,26 @@ function run(action){
  case 'projects':return projects()
  case 'new':return canvasPanel(true)
  case 'canvas':return canvasPanel(false)
- case 'size':[$('cw').value,$('ch').value]=k.split(',');return
+ case 'size':canvasPixels=k.split(',').map(Number);return showCanvasUnits(canvasUnit)
+ case 'dimensions':return openSize()
+ case 'units':
+  if(mode==='canvas'){canvasPixels=parseCanvas();return showCanvasUnits(k)}
+  doc.unit=k;return sizePanel()
+ case 'nudge':return setDim(dimensions()[sizing.axis]/perUnit(unit())+step*i)
+ case 'dimstep':step=i;return sizePanel()
+ case 'lock':{
+  const {w,h}=dimensions();sizing.ratio={w:h/w,h:w/h}
+  sizing.locked=!sizing.locked;return sizePanel()
+ }
+ case 'restoreDim':
+  for(const [target,old] of sizing.targets)Object.assign(target,clone(old))
+  sizing.locked=sizing.group;return sizePanel()
  case 'demo':return switchDoc(example())
  case 'load':return switchDoc(JSON.parse(localStorage.getItem('viktor:'+k)))
  case 'zoom':return openPanel('zoom','Масштаб',row(btn('scale:0.75','−')+btn('fit','Вписать','fit')+btn('scale:1.5','+'),'wrap'))
  case 'scale':zoom=clamp(zoom*i,.15,32);pan=pan.map(p=>p*i);return closePanel()
  case 'fit':fit();return closePanel()
- case 'export':return openPanel('export','Экспорт · '+doc.w+' × '+doc.h,row(['svg','png','jpg'].map(f=>btn('save:'+f,f.toUpperCase(),'export',f==='svg'?'primary':'')).join(''),'wrap')+'<small>SVG сохраняет векторы. PNG поддерживает прозрачность.</small>')
+ case 'export':return openPanel('export','Экспорт · '+sizeText(doc),row(['svg','png','jpg'].map(f=>btn('save:'+f,f.toUpperCase(),'export',f==='svg'?'primary':'')).join(''),'wrap')+'<small>PNG и JPEG · '+Math.round(doc.w)+' × '+Math.round(doc.h)+' px. SVG · '+sizeText(doc)+'. </small>')
  case 'save':download(k).catch(()=>toast('Ошибка экспорта. Попробуй SVG'));return closePanel()
  case 'layers':return layers()
  case 'pick':selectIds([doc.items[i].id]);tool='select';if(doc.items[i].hidden)change(()=>doc.items[i].hidden=false);return closePanel()
@@ -500,7 +652,7 @@ function run(action){
  return change(()=>{o.pts.splice(node,1);reframe(o);node=-1})
  case 'editText':return textPanel(null)
  case 'bold':return $('bold').classList.toggle('active')
- case 'field':return field(k)
+ case 'field':return ['w','h'].includes(k)?openSize(k):field(k)
  case 'color':return color(k)
  case 'step':step=i;return numeric(mode)
  case 'corner':if(i===-1)o.r.fill(numValue());corner=i;return numeric(mode)
@@ -518,6 +670,7 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('button[data-act]')
  if(!b||b.disabled)return
  const action=b.dataset.act
+ if(action==='dimensions'&&e.detail)return
  if(document.activeElement?.matches('input,textarea'))document.activeElement.blur()
  run(action)
 })
@@ -566,6 +719,7 @@ stage.onpointerdown=e=>{
  return
  }
  const g=gesture={kind:tool,p,start:[x,y],at:pan.slice(),moved:false,beforeIds:[...selectionIds],slop:e.pointerType==='touch'?7:3}
+ if(e.target===$('measure')){g.kind='box';g.measure=true;return}
  if(tool==='hand'||(!['select','frame'].includes(tool)&&!hit&&!h&&(x<0||y<0||x>doc.w||y>doc.h))){g.kind='pan';return}
  if(tool==='frame'){g.kind='box';g.hit=hit;return}
  if(tool==='select'||tool==='nodes'){
@@ -613,7 +767,8 @@ function moveGesture(p){
  else if(g.kind==='box')marquee(g,p)
  else if(g.kind==='move'&&g.targets.length>1){
   for(const [t,old] of g.targets){t.x=rd(old.x+x-sx);t.y=rd(old.y+y-sy)}
- }else if(g.kind!=='move'&&g.targets?.length>1)transformMany(g,x,y)
+ }else if(edgeAxes[g.kind])stretch(g,x,y)
+ else if(g.kind!=='move'&&g.targets?.length>1)transformMany(g,x,y)
  else if(g.kind==='move'){
  o.x=rd(q.x+x-sx);o.y=rd(q.y+y-sy);guide=[]
  if(Math.abs(o.x-doc.w/2)*scale<4){o.x=doc.w/2;guide.push('<path d="M'+o.x+' 0V'+doc.h+'" stroke="#fa3880" stroke-width="'+1/scale+'"/>')}
@@ -647,6 +802,7 @@ stage.onpointerup=e=>{
  if(g.kind==='pinch'&&fingers.size)return
  if(g.kind!=='pinch')moveGesture(position(e))
  gesture=null;guide=[]
+ if(g.measure&&!g.moved)return openSize()
  if(g.kind==='box'||g.kind==='move'){
   if(!g.moved){
    if(g.hit)toggleId(g.hit)
@@ -678,11 +834,16 @@ stage.onpointerup=e=>{
  draft=null;tool='select';selectIds([o.id]);change(()=>doc.items.push(o))
 }
 stage.onpointercancel=stage.onlostpointercapture=e=>{if(fingers.has(e.pointerId)){fingers.clear();rollback();refresh()}}
+// A tap opens dimensions. Dragging over the label still draws a marquee.
+$('measure').onpointerdown=stage.onpointerdown
+$('measure').onpointermove=stage.onpointermove
+$('measure').onpointerup=stage.onpointerup
+$('measure').onpointercancel=stage.onpointercancel
 stage.addEventListener('wheel',e=>{
  e.preventDefault();if(gesture)return
  let p=position(e),at=toDoc(p)
  zoom=clamp(zoom*Math.exp(-e.deltaY*.002),.15,32);draw()
  const s=screenPt(at);pan=pan.map((v,i)=>v+p[i]-s[i]);draw()
 },{passive:false})
-new ResizeObserver(()=>{draw();if($('num'))syncNumber()}).observe(stage)
+new ResizeObserver(()=>{draw();if($('num'))syncNumber();if(mode==='dimensions')sizeTicks()}).observe(stage)
 migrate();persist();refresh()
