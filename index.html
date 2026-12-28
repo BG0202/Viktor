@@ -1,0 +1,42 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Виктор — векторный редактор</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#141518;color:#fafafa;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;user-select:none;display:flex;flex-direction:column;height:100dvh;overflow:hidden;--blue:#77b1ff}
+button,input{color:inherit;background:none;border:0;font:inherit;min-width:0;touch-action:manipulation}
+button,.row,header{display:flex;align-items:center;justify-content:center;gap:9px}
+button{min-height:44px;min-width:44px;cursor:pointer;border-radius:13px;font-weight:550}
+button:active,.on{background:#37465e;color:var(--blue)}button:disabled{opacity:.3}
+header{padding:calc(6px + env(safe-area-inset-top)) 14px 6px;gap:2px;background:#1e1f23;border-bottom:1px solid #ffffff0f}
+b{font-size:21px;letter-spacing:-.7px;margin:0 auto 0 7px}
+#download{background:#f4f4f6;color:#17181b;padding:0 15px;margin-left:10px;font-size:14px}
+main{flex:1;min-height:0;position:relative;background:radial-gradient(#343539 1px,transparent 1.2px) center/20px 20px;touch-action:none}
+#stage{width:100%;height:100%;display:block}
+#zoom{position:absolute;top:10px;right:13px;background:#26272bef;color:#ddd;font-size:14px;padding:0 12px}
+footer{background:#212226;border-radius:25px 25px 0 0;padding:8px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -1px #ffffff18}
+section{max-width:620px;margin:auto}
+h3{font-size:17px;font-weight:600;margin:0 auto 0 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.grid button{background:#2e3036;padding:11px 14px;align-items:flex-start;flex-direction:column;gap:6px;font-size:18px;font-variant-numeric:tabular-nums}
+small{display:flex;align-items:center;gap:7px;font-size:14px;color:#c1c3cb;font-weight:400}
+i{border-radius:7px;width:25px;height:25px;display:inline-block}
+#settings .row{margin:9px 0}
+#settings .row:first-child{margin:0;justify-content:space-between}
+#settings button{background:#303239;padding:0 13px}
+#settings .on,#settings #ok{color:#121921;background:var(--blue)}
+#settings input{text-align:center;width:52%;font-size:32px;font-weight:600;user-select:text}
+#settings input:focus{outline:2px solid var(--blue);border-radius:10px}
+#settings .big{width:55px;height:54px;font-size:26px;touch-action:none;-webkit-touch-callout:none}
+#ruler{height:56px;display:block;width:100%;touch-action:none;cursor:ew-resize}
+#settings input[type=range]{width:100%;height:50px;accent-color:var(--blue)}
+#settings input[type=color]{height:60px;width:100%}
+#settings .palette{flex-wrap:wrap}
+#settings .palette button{border:2px solid #ffffff35}
+[hidden]{display:none!important}
+@media(max-height:700px){.grid button{padding:7px 10px;gap:3px}.grid{gap:5px;margin-top:4px}footer{padding-bottom:8px}#settings .row{margin:4px 0}#zoom{top:0}}
+@media(max-height:490px) and (orientation:landscape){body{display:grid;grid-template-columns:1fr 345px;grid-template-rows:auto 1fr}header{grid-column:span 2}footer{overflow:auto}}
+@media(min-width:800px) and (min-height:491px){body{display:grid;grid-template-columns:1fr 365px;grid-template-rows:auto 1fr}header{grid-column:span 2}footer{border-radius:0;overflow:auto}}
+</style>
+<header><svg width="32" height="32" viewBox="0 0 32 32"><path fill="#ff7047" d="M1 4h9l7 15L23 4h8L20 28h-7Z"/><circle cx="16.5" cy="23" r="3" fill="#202125"/></svg><b>Виктор</b><button id="undo" aria-label="Отменить"></button><button id="redo" aria-label="Повторить"></button><button id="download">SVG</button></header>
+<main><svg id="stage"></svg><button id="zoom" aria-label="Масштаб"></button></main>
+<footer><section id="home"><div class="row"><i id="sample"></i><h3>Прямоугольник</h3><button id="reset" aria-label="Сбросить фигуру"></button></div><div class="grid" id="props"></div></section><section id="settings" hidden></section></footer>
+<script src="editor.js"></script></html>
