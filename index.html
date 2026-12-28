@@ -79,6 +79,24 @@ input[type=color]{padding:4px;width:60px}
 .spread button{flex:1}
 .spread button:first-child,.spread button:last-child{font-size:23px}
 #unitBar small{margin-left:auto}
+#sheet .gradTabs{gap:4px}
+#sheet .gradTabs button{flex:1;padding:0 6px;font-size:14px}
+#sheet .gradTabs button:last-child{flex:0 0 44px}
+#gradTrack{height:56px;position:relative;touch-action:none;margin:0 1px 5px;cursor:crosshair}
+#gradRail{position:absolute;inset:5px 16px 21px;border-radius:9px;box-shadow:inset 0 0 0 1px #0001;background-size:100% 100%,14px 14px}
+#markers{position:absolute;inset:0 16px;pointer-events:none}
+#sheet #markers button{position:absolute;bottom:0;transform:translateX(-50%);width:34px;min-width:34px;height:40px;min-height:40px;pointer-events:auto;background:transparent;touch-action:none;cursor:ew-resize}
+#markers button:after{content:'';position:absolute;bottom:5px;width:20px;height:23px;background:var(--paint);border:3px solid white;box-shadow:0 1px 5px #14172e44;border-radius:5px 5px 10px 10px}
+#markers .current{z-index:2}
+#markers .current:after{outline:2px solid var(--accent)}
+.gradRow{display:grid;grid-template-columns:116px 1fr 46px;align-items:center;font-size:14px;gap:6px;min-height:40px}
+.gradRow output{text-align:right;font-variant-numeric:tabular-nums}
+#gradPanel input[type=range]{min-height:40px;touch-action:none}
+#gradPanel input[type=color]{flex:none;width:58px}
+#stopHex{font-family:monospace;text-transform:uppercase}
+#gradHint{display:block;text-align:center;margin:3px 0}
+#sheet:has(#gradPanel){max-height:58dvh}
+@media(max-width:355px){#sheet .gradTabs button{padding:0 3px;font-size:12px}.gradRow{font-size:13px;grid-template-columns:106px 1fr 41px}}
 </style>
 </head>
 <body>
@@ -92,5 +110,5 @@ input[type=color]{padding:4px;width:60px}
 <div id="toast" role="status" hidden></div></main>
 <footer><div id="context"></div><nav></nav><section id="sheet" hidden></section></footer>
 </div>
-<script src="studio.js?v=4"></script>
+<script src="studio.js?v=5"></script>
 </body></html>

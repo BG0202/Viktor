@@ -96,6 +96,7 @@ function outline(o){
  return '<polygon points="'+corners(o).map(screenPt).join(' ')+'" fill="#6146ec" fill-opacity=".06" stroke="#6747ff" stroke-width="1.4" pointer-events="none"/>'
 }
 function overlay(){
+ if(mode==='gradient')return gradientLine()
  if(mode||draft)return ''
  const g=gesture
  if(g?.kind==='box'&&g.box){
@@ -217,10 +218,186 @@ function shape(o,live){
  body='<path d="'+d+'"/>'
  }
  let hit=live&&o.pts&&!o.closed?body.replace('/>',' stroke="transparent" stroke-width="'+Math.max(o.sw,20/scale)+'" fill="none"/>'):''
- return '<g '+(live?'data-id="'+o.id+'" ':'')+'transform="translate('+o.x+' '+o.y+') rotate('+o.a+') translate('+(-w/2)+' '+(-h/2)+')" opacity="'+o.o/100+'" fill="'+(o.fill==='gradient'?'url(#warm)':o.fill)+'" stroke="'+(o.sw?o.stroke:'none')+'" stroke-width="'+o.sw+'" stroke-linecap="round" stroke-linejoin="round">'+hit+body+'</g>'
+ return (isGradient(o.fill)?paintServer(o):'')+'<g '+(live?'data-id="'+o.id+'" ':'')+'transform="translate('+o.x+' '+o.y+') rotate('+o.a+') translate('+(-w/2)+' '+(-h/2)+')" opacity="'+o.o/100+'" fill="'+(isGradient(o.fill)?'url(#paint-'+o.id+')':o.fill)+'" stroke="'+(o.sw?o.stroke:'none')+'" stroke-width="'+o.sw+'" stroke-linecap="round" stroke-linejoin="round">'+hit+body+'</g>'
 }
-const gradient='<defs><linearGradient id="warm" x2="100%" y2="95%"><stop stop-color="#ffb046"/><stop offset=".52" stop-color="#ff5b32"/><stop offset="1" stop-color="#f23179"/></linearGradient></defs>'
-const content=live=>gradient+'<rect width="'+doc.w+'" height="'+doc.h+'" fill="'+doc.bg+'"/>'+doc.items.filter(o=>!o.hidden).map(o=>shape(o,live)).join('')
+// Geometry is relative to the object. Each object owns its SVG paint server.
+const warmFill={legacy:true,kind:'linear',a:[0,0],b:[1,.95],stops:[
+ {p:0,c:'#ffb046',alpha:100},{p:52,c:'#ff5b32',alpha:100},{p:100,c:'#f23179',alpha:100}
+]}
+const isGradient=f=>f==='gradient'||typeof f==='object'&&!!f?.stops
+const asGradient=f=>f==='gradient'?warmFill:f
+const stopCSS=g=>g.stops.map(s=>s.c+Math.round(s.alpha*2.55).toString(16).padStart(2,'0')+' '+s.p+'%').join(',')
+function previewFill(f){
+ const g=asGradient(f)
+ return (g.kind==='linear'?'linear-gradient(125deg,':'radial-gradient(circle,')+stopCSS(g)+')'
+}
+function paintServer(o){
+ const g=asGradient(o.fill)
+ const width=g.legacy?1:o.w,height=g.legacy?1:o.h
+ const [x,y]=[g.a[0]*width,g.a[1]*height],[u,v]=[g.b[0]*width,g.b[1]*height]
+ const tag=g.kind==='linear'?'linearGradient':'radialGradient'
+ const coords=g.kind==='linear'?'x1="'+x+'" y1="'+y+'" x2="'+u+'" y2="'+v+'"':'cx="'+x+'" cy="'+y+'" r="'+Math.hypot(u-x,v-y)+'"'
+ return '<defs><'+tag+' id="paint-'+o.id+'" '+(g.legacy?'':'gradientUnits="userSpaceOnUse" ')+coords+'>'+g.stops.map(s=>'<stop offset="'+s.p+'%" stop-color="'+s.c+'" stop-opacity="'+s.alpha/100+'"/>').join('')+'</'+tag+'></defs>'
+}
+let grad,activeStop,gradPointer=null
+function applyPaint(f){
+ if(obj())for(const item of chosen())item.fill=clone(f)
+ else fill=clone(f)
+}
+function gradientLine(){
+ const o=obj()
+ if(!o)return ''
+ const [a,b]=[grad.a,grad.b].map(([x,y])=>screenPt(world(o,x*o.w,y*o.h)))
+ const handle=(p,key,c)=>'<circle cx="'+p[0]+'" cy="'+p[1]+'" r="9" stroke="#26233c" stroke-width="5" fill="'+c+'"/><circle cx="'+p[0]+'" cy="'+p[1]+'" r="9" stroke="white" stroke-width="3" fill="none"/><circle cx="'+p[0]+'" cy="'+p[1]+'" r="21" fill="transparent" data-grad="'+key+'"/>'
+ const line='M'+a+'L'+b
+ return '<path d="'+line+'" stroke="#15132c" stroke-width="3"/><path d="'+line+'" stroke="white" stroke-width="1.5"/>'+handle(a,'a',grad.stops[0].c)+handle(b,'b',grad.stops.at(-1).c)
+}
+function gradientStart(e){
+ if(!obj()||gradPointer||e.button!==0)return
+ const p=position(e)
+ let end=e.target.dataset.grad
+ if(!end){
+  if(e.target.closest('[data-id]')?.dataset.id!==selected)return
+  end='draw'
+ }
+ stage.setPointerCapture(e.pointerId)
+ gradPointer={id:e.pointerId,end,p,old:clone(grad)}
+}
+function gradientMove(e){
+ const drag=gradPointer,o=obj()
+ if(!drag||drag.id!==e.pointerId||!o)return
+ const p=position(e)
+ if(distance(drag.p,p)<3)return
+ function relative(pt){
+  const [x,y]=local(o,...toDoc(pt))
+  return [clamp(x/o.w,-2,3),clamp(y/o.h,-2,3)]
+ }
+ const next=relative(p),key=drag.end==='draw'?'b':drag.end
+ const other=drag.end==='draw'?relative(drag.p):grad[key==='a'?'b':'a']
+ if(distance(other,next)<.015)return
+ delete grad.legacy
+ if(drag.end==='draw')grad.a=other
+ grad[key]=next
+ syncGrad(true)
+}
+function gradientEnd(e,cancel=false){
+ if(!gradPointer||gradPointer.id!==e.pointerId)return
+ if(cancel){grad=gradPointer.old;activeStop=grad.stops[0];syncGrad(true)}
+ else gradientMove(e)
+ gradPointer=null
+}
+function gradientPanel(current,apply){
+ if(isGradient(current))grad=clone(asGradient(current))
+ else if(!grad){
+  const c=current&&current.startsWith('#')?current:'#6151ed'
+  grad={kind:'linear',a:[0,.5],b:[1,.5],stops:[{p:0,c,alpha:100},{p:100,c:c==='#ffffff'?'#6151ed':'#ffffff',alpha:100}]}
+ }
+ activeStop=grad.stops[0]
+ if(apply)applyPaint(grad)
+ symbols.swap='M3 8h17l-4-4M21 16H4l4 4'
+ const slider=(id,title,max)=>'<label class="gradRow"><span>'+title+'</span><input id="'+id+'" aria-label="'+title+'" type="range" min="0" max="'+max+'"><output id="'+id+'Val"></output></label>'
+ openPanel('gradient','Градиент',
+ '<div id="gradPanel">'+row(btn('solid','Цвет')+btn('kind:linear','Линейный')+btn('kind:radial','Радиальный')+ico('reverse','Развернуть цвета','swap'),'gradTabs')+
+ '<div id="gradTrack"><div id="gradRail"></div><div id="markers"></div></div>'+
+ row('<input type="color" id="stopColor" aria-label="Цвет точки"><input id="stopHex" maxlength="7" aria-label="HEX точки" spellcheck="false">'+ico('addStop','Добавить точку','plus')+ico('delStop','Удалить точку','trash','danger'))+
+ slider('stopPos','Позиция',100)+slider('stopAlpha','Непрозрачность',100)+slider('direction','Угол',360)+
+ '<small id="gradHint"></small></div>',true)
+ $('stopColor').oninput=e=>{activeStop.c=e.target.value;syncGrad(true)}
+ $('stopHex').oninput=e=>{
+  const c=e.target.value.replace(/^#/,'')
+  if(/^[0-9a-f]{6}$/i.test(c)){activeStop.c='#'+c.toLowerCase();syncGrad(true)}
+ }
+ $('stopHex').onblur=()=>{$('stopHex').value=activeStop.c}
+ $('stopHex').onfocus=e=>e.target.select()
+ $('stopAlpha').oninput=e=>{activeStop.alpha=+e.target.value;syncGrad(true)}
+ $('stopPos').oninput=e=>moveStop(+e.target.value)
+ $('direction').oninput=e=>{
+  const t=+e.target.value*Math.PI/180
+  delete grad.legacy
+  const dx=Math.cos(t)/(obj()?.w||1),dy=Math.sin(t)/(obj()?.h||1),r=.5/Math.max(Math.abs(dx),Math.abs(dy))
+  grad.a=[.5-r*dx,.5-r*dy];grad.b=[.5+r*dx,.5+r*dy]
+  syncGrad(true)
+ }
+ const track=$('gradTrack')
+ let moving=null
+ function pos(e){
+  const rect=$('gradRail').getBoundingClientRect()
+  return clamp(Math.round(100*(e.clientX-rect.left)/rect.width),0,100)
+ }
+ track.onpointerdown=e=>{
+  if(moving!==null)return
+  track.setPointerCapture(e.pointerId)
+  moving=e.pointerId
+  const idx=e.target.closest('[data-stop]')?.dataset.stop
+  if(idx!==undefined){
+   const target=grad.stops[+idx]
+   const same=grad.stops.filter(s=>s.p===target.p)
+   activeStop=target===activeStop?same[(same.indexOf(target)+1)%same.length]:target
+   syncGrad(false)
+  }
+  else addStop(pos(e))
+ }
+ track.onpointermove=e=>{if(moving===e.pointerId)moveStop(pos(e))}
+ track.onlostpointercapture=track.onpointercancel=track.onpointerup=()=>moving=null
+ syncGrad(false)
+}
+function moveStop(p){
+ activeStop.p=p
+ grad.stops.sort((a,b)=>a.p-b.p)
+ syncGrad(true)
+}
+function addStop(p){
+ const stops=grad.stops
+ if(p===undefined){
+  let widest=-1
+  for(let i=1;i<stops.length;i++){
+   const gap=stops[i].p-stops[i-1].p
+   if(gap>widest){widest=gap;p=Math.round(stops[i-1].p+gap/2)}
+  }
+  if(widest<=1)p=stops[0].p>50?0:100
+ }
+ const a=stops.filter(s=>s.p<=p).at(-1)||stops[0],b=stops.find(s=>s.p>=p)||stops.at(-1)
+ const ratio=a===b||a.p===b.p?0:(p-a.p)/(b.p-a.p)
+ const mix=(l,r)=>Math.round(l+ratio*(r-l))
+ const byte=(s,i)=>parseInt(s.c.slice(i,i+2),16)
+ activeStop={p,alpha:mix(a.alpha,b.alpha),c:'#'+[1,3,5].map(i=>mix(byte(a,i),byte(b,i)).toString(16).padStart(2,'0')).join('')}
+ stops.push(activeStop);moveStop(p)
+}
+function syncGrad(apply){
+ if(apply)applyPaint(grad)
+ const radial=grad.kind==='radial'
+ for(const k of ['linear','radial'])sheet.querySelector('[data-act="kind:'+k+'"]').classList.toggle('active',grad.kind===k)
+ $('gradRail').style.backgroundImage='linear-gradient(to right,'+stopCSS(grad)+'),repeating-conic-gradient(#ddd 0 25%,white 0 50%)'
+ $('markers').innerHTML=grad.stops.map((s,i)=>'<button data-stop="'+i+'" aria-label="Точка '+(i+1)+' · '+s.p+'%" class="'+(activeStop===s?'current':'')+'" style="left:'+s.p+'%;--paint:'+s.c+'"></button>').join('')
+ $('stopColor').value=activeStop.c
+ if(document.activeElement!==$('stopHex'))$('stopHex').value=activeStop.c
+ sheet.querySelector('[data-act="delStop"]').disabled=grad.stops.length<=2
+ const angle=Math.round((Math.atan2((grad.b[1]-grad.a[1])*(obj()?.h||1),(grad.b[0]-grad.a[0])*(obj()?.w||1))*180/Math.PI+360)%360)
+ for(const [id,n] of [['stopPos',activeStop.p],['stopAlpha',activeStop.alpha],['direction',angle]]){
+  $(id).value=n;$(id+'Val').value=n+(id==='direction'?'°':'%')
+ }
+ $('direction').parentElement.hidden=radial
+ $('gradHint').textContent=obj()?(radial?'Тяни ручки на фигуре для смены центра и радиуса':'Проведи по фигуре, чтобы задать направление'):'Коснись полосы, чтобы добавить цвет'
+ draw()
+}
+function gradAction(a,k){
+ if(a==='kind'){
+  if(k===grad.kind)return
+  delete grad.legacy;grad.kind=k;grad.a=k==='radial'?[.5,.5]:[0,.5];grad.b=[1,.5]
+ }else if(a==='reverse'){
+  grad.stops.reverse().forEach(s=>s.p=100-s.p)
+ }else if(a==='addStop')return addStop()
+ else if(a==='delStop'){
+  if(grad.stops.length<=2)return
+  const index=grad.stops.indexOf(activeStop)
+  grad.stops.splice(index,1);activeStop=grad.stops[Math.max(0,index-1)]
+ }else if(a==='solid'){
+  applyPaint(activeStop.c);return colors('fill',obj())
+ }
+ syncGrad(true)
+}
+
+const content=live=>'<rect width="'+doc.w+'" height="'+doc.h+'" fill="'+doc.bg+'"/>'+doc.items.filter(o=>!o.hidden).map(o=>shape(o,live)).join('')
 const svgDimension=(n,physical)=>physical&&unit()==='mm'?Number((n/perUnit('mm')).toFixed(6))+'mm':Math.round(n)
 const svgFile=(physical=true)=>'<svg xmlns="http://www.w3.org/2000/svg" width="'+svgDimension(doc.w,physical)+'" height="'+svgDimension(doc.h,physical)+'" viewBox="0 0 '+doc.w+' '+doc.h+'">'+content(false)+'</svg>'
 const screenPt=([x,y])=>[offset[0]+x*scale,offset[1]+y*scale]
@@ -403,7 +580,7 @@ function refresh(){
  nav.innerHTML=['select','frame','pencil','pen','shapes','text','hand'].map(k=>btn('tool:'+k,names[k],k,(k===tool||k==='shapes'&&['rect','ellipse','star','line','triangle'].includes(tool))?'active':'')).join('')
  if(!mode){
  if(tool==='frame')ctx.innerHTML='<span>Обведи объекты по диагонали</span>'+btn('all','Все')
- else if(tool==='select'&&selectionIds.size>1)ctx.innerHTML='<strong>×'+selectionIds.size+'</strong>'+chipBtn('fill',chosen().every(t=>t.fill===o.fill)?o.fill:'mixed')+btn('field:o',chosen().every(t=>t.o===o.o)?o.o+'%':'— %','','','Непрозрачность')+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+ico('clear','Снять выделение','close')
+ else if(tool==='select'&&selectionIds.size>1)ctx.innerHTML='<strong>×'+selectionIds.size+'</strong>'+chipBtn('fill',chosen().every(t=>JSON.stringify(t.fill)===JSON.stringify(o.fill))?o.fill:'mixed')+btn('field:o',chosen().every(t=>t.o===o.o)?o.o+'%':'— %','','','Непрозрачность')+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+ico('clear','Снять выделение','close')
  else if(tool==='select'&&o)ctx.innerHTML=btn('props','Свойства','props','active')+chipBtn('fill',o.fill)+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+(o.type==='text'?ico('editText','Изменить текст','text'):o.pts?ico('nodes','Править узлы'):o.type==='rect'?btn('field:r','◜ '+rd(o.r[0]),'','','Скругление'):btn('field:a',o.a+'°'))
  else if(tool==='select')ctx.innerHTML=btn('new','Новый холст','plus','active')+'<div class="grow" style="max-width:90px"></div>'+btn('canvas',sizeText(doc),'props')
  else if(tool==='nodes')ctx.innerHTML='<span>Тяни узлы</span>'+btn('removePoint','Удалить узел')+ico('tool:select','Готово','ok','primary')
@@ -412,14 +589,14 @@ function refresh(){
  }
  draw()
 }
-const chip=c=>'<i class="chip" style="background:'+(c==='mixed'?'conic-gradient(#6151ed,#ff673d,#ffbf53,#5ccac1,#6151ed)':c==='gradient'?'linear-gradient(130deg,#ffb046,#ff5b32,#f23179)':c==='none'?'linear-gradient(135deg,white 46%,red 48% 52%,white 54%)':c)+'"></i>'
+const chip=c=>'<i class="chip" style="background:'+(c==='mixed'?'conic-gradient(#6151ed,#ff673d,#ffbf53,#5ccac1,#6151ed)':isGradient(c)?previewFill(c):c==='none'?'linear-gradient(135deg,white 46%,red 48% 52%,white 54%)':c)+'"></i>'
 const chipBtn=(k,c)=>'<button data-act="field:'+k+'" aria-label="'+labels[k]+'">'+chip(c)+'</button>'
 function openPanel(m,title,body,ok=false){
  mode=m
  sheet.innerHTML=row(ico('back','Закрыть','close')+'<h3>'+esc(title)+'</h3>'+(ok?ico('apply','Готово','ok','primary'):''))+body
  sheet.scrollTop=0;refresh()
 }
-function closePanel(){mode='';snapshot=null;sheet.innerHTML='';refresh()}
+function closePanel(){gradPointer=null;mode='';snapshot=null;sheet.innerHTML='';refresh()}
 function properties(){
  let o=obj();if(!o)return closePanel()
  const keys=['w','h','x','y','a',...(o.type==='rect'?['r']:[]),'fill','o','stroke','sw']
@@ -454,12 +631,17 @@ function field(k){
  const o=obj()
  corner=k==='r'&&new Set(o.r).size>1?0:-1;step=1
  if(['bg','stroke','fill','ink'].includes(k)){
+ grad=null
+ if(k==='fill'&&isGradient(o?o.fill:fill)&&chosen().every(t=>JSON.stringify(t.fill)===JSON.stringify(o.fill)))return gradientPanel(o?o.fill:fill,false)
+ colors(k,o)
+ }else numeric(k)
+}
+function colors(k,o){
  let c=k==='bg'?doc.bg:k==='ink'?ink:o?o[k]:fill
  openPanel(k,labels[k],'<div class="swatches">'+palette.map(col=>'<button class="swatch '+(col===c?'chosen':'')+'" style="background:'+col+'" data-act="color:'+col+'" aria-label="'+col+'"></button>').join('')+'</div>'+row('<input type="color" aria-label="Выбрать цвет" id="color"><input id="hex" aria-label="HEX" maxlength="7">'+(k==='bg'||k==='fill'&&o?btn('color:none','Без цвета'):'')+(k==='fill'?btn('color:gradient','Градиент'):''),'wrap'),true)
  $('color').oninput=e=>color(e.target.value)
  $('hex').oninput=e=>{let v=e.target.value.replace('#','');if(/^[0-9a-f]{6}$/i.test(v))color('#'+v)}
  color(c,true)
- }else numeric(k)
 }
 function color(c,init=false){
  if(!init){
@@ -468,8 +650,8 @@ function color(c,init=false){
  else if(obj()){for(const target of chosen())target[mode]=c;if(mode==='stroke'&&!obj().sw)obj().sw=weight}
  else fill=c
  }
- if(c.startsWith('#'))$('color').value=c
- $('hex').value=c.startsWith('#')?c:''
+ if(typeof c==='string'&&c.startsWith('#'))$('color').value=c
+ $('hex').value=typeof c==='string'&&c.startsWith('#')?c:''
  sheet.querySelectorAll('.swatch').forEach(b=>b.classList.toggle('chosen',b.dataset.act==='color:'+c))
  draw()
 }
@@ -581,7 +763,7 @@ function choose(k){
 }
 function run(action){
  const [a,k]=action.split(':'),o=obj(),i=Number(k)
- if(gesture)return
+ if(gesture||gradPointer)return
  if(['projects','layers','export','zoom'].includes(a)){
  if(draft)return toast('Сначала заверши контур')
  if(mode===a)return closePanel()
@@ -653,7 +835,8 @@ function run(action){
  case 'editText':return textPanel(null)
  case 'bold':return $('bold').classList.toggle('active')
  case 'field':return ['w','h'].includes(k)?openSize(k):field(k)
- case 'color':return color(k)
+ case 'color':return k==='gradient'?gradientPanel(o?o.fill:fill,true):color(k)
+ case 'solid':case 'kind':case 'reverse':case 'addStop':case 'delStop':return gradAction(a,k)
  case 'step':step=i;return numeric(mode)
  case 'corner':if(i===-1)o.r.fill(numValue());corner=i;return numeric(mode)
  case 'zero':return numberTo(mode==='o'?100:mode==='weight'?9:mode==='w'||mode==='h'?snapshot.items.find(t=>t.id===selected)[mode]:0)
@@ -667,6 +850,9 @@ document.addEventListener('pointerdown',e=>{
  if(button&&document.activeElement?.matches('input,textarea'))e.preventDefault()
 },true)
 document.addEventListener('click',e=>{
+ if(e.detail===0&&e.target.matches('button[data-stop]')){
+  activeStop=grad.stops[+e.target.dataset.stop];syncGrad(false);return
+ }
  const b=e.target.closest('button[data-act]')
  if(!b||b.disabled)return
  const action=b.dataset.act
@@ -675,6 +861,7 @@ document.addEventListener('click',e=>{
  run(action)
 })
 window.addEventListener('blur',()=>{
+ if(gradPointer)gradientEnd({pointerId:gradPointer.id},true)
  if(gesture){fingers.clear();rollback();refresh()}
 })
 document.addEventListener('keydown',e=>{
@@ -703,6 +890,7 @@ function rollback(){
  gesture=null;guide=[]
 }
 stage.onpointerdown=e=>{
+ if(mode==='gradient')return gradientStart(e)
  if(mode){
   if(!['layers','shapes','props','export','zoom','projects'].includes(mode))return
   closePanel()
@@ -793,8 +981,9 @@ function moveGesture(p){
  else if(g.kind!=='text'&&g.kind!=='close')Object.assign(draft,{x:(sx+x)/2,y:(sy+y)/2,w:Math.max(1,Math.abs(x-sx)),h:Math.max(1,Math.abs(y-sy))})
  draw()
 }
-stage.onpointermove=e=>{if(fingers.has(e.pointerId)){let p=position(e);fingers.set(e.pointerId,p);moveGesture(p)}}
+stage.onpointermove=e=>{if(gradPointer)return gradientMove(e);if(fingers.has(e.pointerId)){let p=position(e);fingers.set(e.pointerId,p);moveGesture(p)}}
 stage.onpointerup=e=>{
+ if(gradPointer)return gradientEnd(e)
  if(!fingers.has(e.pointerId))return
  fingers.delete(e.pointerId)
  const g=gesture
@@ -833,7 +1022,7 @@ stage.onpointerup=e=>{
  }
  draft=null;tool='select';selectIds([o.id]);change(()=>doc.items.push(o))
 }
-stage.onpointercancel=stage.onlostpointercapture=e=>{if(fingers.has(e.pointerId)){fingers.clear();rollback();refresh()}}
+stage.onpointercancel=stage.onlostpointercapture=e=>{if(gradPointer)return gradientEnd(e,true);if(fingers.has(e.pointerId)){fingers.clear();rollback();refresh()}}
 // A tap opens dimensions. Dragging over the label still draws a marquee.
 $('measure').onpointerdown=stage.onpointerdown
 $('measure').onpointermove=stage.onpointermove
