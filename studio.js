@@ -205,6 +205,12 @@ function coords(o){return o.pts.map(([x,y,a,b])=>[x*o.w,y*o.h,a*o.w,b*o.h])}
 function shape(o,live){
  let {w,h,type}=o,body
  if(type==='ellipse')body='<ellipse cx="'+w/2+'" cy="'+h/2+'" rx="'+w/2+'" ry="'+h/2+'"/>'
+ else if(type==='rect'&&o.r.every(r=>r===o.r[0])){
+  const half=Math.min(w,h)/2,r=clamp(o.r[0],0,half)
+  body=w===h&&r===half
+   ?'<circle cx="'+half+'" cy="'+half+'" r="'+half+'"/>'
+   :'<rect width="'+w+'" height="'+h+'" rx="'+r+'" ry="'+r+'"/>'
+ }
  else if(type==='text')body='<text x="0" y="'+h*.84+'" font-size="'+h+'" font-family="'+o.font+'" font-weight="'+(o.bold?750:400)+'" textLength="'+w+'" lengthAdjust="spacingAndGlyphs" xml:space="preserve">'+esc(o.text)+'</text>'
  else{
  let d
@@ -610,8 +616,26 @@ function properties(){
  return '<button data-act="field:'+k+'"><small>'+labels[k]+'</small><strong>'+value+'</strong></button>'
  }).join('')+'</div>')
 }
+async function checkRelease(){
+ const panel=sheet.querySelector('h3')
+ try{
+  const url=new URL(location.href)
+  url.searchParams.set('check',Date.now())
+  const response=await fetch(url,{cache:'no-store'})
+  if(!response.ok||!panel.isConnected)return
+  const html=await response.text()
+  const version=Number(html.match(/studio[.]js[?]v=([0-9]+)/)?.[1])
+  if(version>8&&panel.isConnected&&storageOK){
+   const b=document.createElement('button')
+   b.className='active';b.textContent='Обновить Виктор'
+   b.onclick=()=>{url.searchParams.delete('check');url.searchParams.set('v',version);location.replace(url)}
+   panel.parentNode.after(b)
+  }
+ }catch{}
+}
 function projects(){
- openPanel('projects','Проекты',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.8',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ checkRelease()
 }
 function canvasPanel(fresh){
  creating=fresh
@@ -713,14 +737,19 @@ function color(c,init=false){
 const numValue=()=>mode==='weight'?weight:mode==='r'?obj().r[Math.max(0,corner)]:obj()[mode]
 function bounds(key=mode){
  const o=obj()
- return key==='r'?[0,Math.floor(Math.min(o.w,o.h)*50)/100]:key==='o'?[0,100]:key==='weight'?[.1,500]:key==='sw'?[0,500]:['w','h'].includes(key)?[1,50000]:[-50000,50000]
+ return key==='r'?[0,Math.min(o.w,o.h)/2]:key==='o'?[0,100]:key==='weight'?[.1,500]:key==='sw'?[0,500]:['w','h'].includes(key)?[1,50000]:[-50000,50000]
+}
+function boundedValue(n,key){
+ const [lo,hi]=bounds(key)
+ if(key==='r'&&n>=hi)return hi
+ return clamp(rd(n),lo,hi)
 }
 function numberTo(n){
  if(!Number.isFinite(n))return
- const v=rd(clamp(n,...bounds())),o=obj()
+ const v=boundedValue(n,mode),o=obj()
  if(mode==='weight')weight=v
  else if(mode==='r')o.r=o.r.map((r,i)=>corner===-1||corner===i?v:r)
- else{for(const target of chosen())target[mode]=v;if(mode==='w'||mode==='h')o.r=o.r.map(r=>Math.min(r,Math.floor(Math.min(o.w,o.h)*50)/100))}
+ else{for(const target of chosen())target[mode]=v;if(mode==='w'||mode==='h')o.r=o.r.map(r=>Math.min(r,Math.min(o.w,o.h)/2))}
  syncNumber()
 }
 function syncNumber(){
@@ -740,7 +769,7 @@ function ticks(v,lo,hi){
  $('ruler').innerHTML=ticks+'<path d="M'+mid+' 0v32" stroke="#6146ec" stroke-width="3"/>'
 }
 function numeric(k){
- openPanel(k,labels[k],row('<button id="minus" class="big">−</button><input id="num" aria-label="'+labels[k]+'" inputmode="'+(['x','y','a'].includes(k)?'text':'decimal')+'"><small>'+(k==='a'?'°':k==='o'?'%':'px')+'</small><button id="plus" class="big">+</button>')+(k==='o'?'<input id="slider" type="range" min="0" max="100" step=".1" aria-label="Непрозрачность">':'<svg id="ruler"></svg>')+row('<small>Шаг</small>'+[.1,1,10].map(s=>btn('step:'+s,String(s).replace('.',','),'',s===step?'active':'')).join('')+btn('zero','Сброс'),'wrap')+(k==='r'?row(['Все','◜','◝','◞','◟'].map((t,i)=>btn('corner:'+(i-1),t,'',corner===i-1?'active':'')).join(''),'wrap'):''),true)
+ openPanel(k,labels[k],row('<button id="minus" class="big">−</button><input id="num" aria-label="'+labels[k]+'" inputmode="'+(['x','y','a'].includes(k)?'text':'decimal')+'"><small>'+(k==='a'?'°':k==='o'?'%':'px')+'</small><button id="plus" class="big">+</button>')+(k==='o'?'<input id="slider" type="range" min="0" max="100" step=".1" aria-label="Непрозрачность">':'<svg id="ruler"></svg>')+row('<small>Шаг</small>'+[.1,1,10].map(s=>btn('step:'+s,String(s).replace('.',','),'',s===step?'active':'')).join('')+btn('zero','Сброс')+(k==='r'?btn('maxRadius','Макс.'):''),'wrap')+(k==='r'?row(['Все','◜','◝','◞','◟'].map((t,i)=>btn('corner:'+(i-1),t,'',corner===i-1?'active':'')).join(''),'wrap'):''),true)
  $('num').onfocus=e=>e.target.select()
  $('num').onchange=e=>{const s=e.target.value.trim().replace(',','.');if(s&&Number.isFinite(+s))numberTo(+s);else syncNumber()}
  for(let [b,d] of [[$('minus'),-1],[$('plus'),1]]){
@@ -897,6 +926,7 @@ function run(action){
  case 'color':return k==='gradient'?gradientPanel(o?o.fill:fill,true):color(k)
  case 'solid':case 'kind':case 'reverse':case 'addStop':case 'delStop':return gradAction(a,k)
  case 'step':step=i;return numeric(mode)
+ case 'maxRadius':return numberTo(bounds('r')[1])
  case 'corner':if(i===-1)o.r.fill(numValue());corner=i;return numeric(mode)
  case 'zero':return numberTo(mode==='o'?100:mode==='weight'?9:mode==='w'||mode==='h'?snapshot.items.find(t=>t.id===selected)[mode]:0)
  case 'back':case 'apply':return finishPanel(a==='apply')
@@ -947,7 +977,7 @@ function moveScrub(e){
  }else{
   const delta=Math.sign(dx)*Math.max(0,Math.abs(dx)-5)
   const amount=delta*({sw:.1,weight:.1,o:.5,a:1}[k]||1/scale)
-  const value=n=>rd(clamp(n+amount,...bounds(k)))
+  const value=n=>boundedValue(n+amount,k)
   if(k==='weight')weight=value(s.tools.weight)
   for(const [o,old] of s.items){
    if(k==='r')o.r=old.r.map(value)
