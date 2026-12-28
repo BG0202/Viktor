@@ -1,42 +1,85 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Виктор — векторный редактор</title>
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#ffffff">
+<title>Виктор — векторный редактор</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;background:#141518;color:#fafafa;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;user-select:none;display:flex;flex-direction:column;height:100dvh;overflow:hidden;--blue:#77b1ff}
-button,input{color:inherit;background:none;border:0;font:inherit;min-width:0;touch-action:manipulation}
-button,.row,header{display:flex;align-items:center;justify-content:center;gap:9px}
-button{min-height:44px;min-width:44px;cursor:pointer;border-radius:13px;font-weight:550}
-button:active,.on{background:#37465e;color:var(--blue)}button:disabled{opacity:.3}
-header{padding:calc(6px + env(safe-area-inset-top)) 14px 6px;gap:2px;background:#1e1f23;border-bottom:1px solid #ffffff0f}
-b{font-size:21px;letter-spacing:-.7px;margin:0 auto 0 7px}
-#download{background:#f4f4f6;color:#17181b;padding:0 15px;margin-left:10px;font-size:14px}
-main{flex:1;min-height:0;position:relative;background:radial-gradient(#343539 1px,transparent 1.2px) center/20px 20px;touch-action:none}
-#stage{width:100%;height:100%;display:block}
-#zoom{position:absolute;top:10px;right:13px;background:#26272bef;color:#ddd;font-size:14px;padding:0 12px}
-footer{background:#212226;border-radius:25px 25px 0 0;padding:8px 16px calc(16px + env(safe-area-inset-bottom));box-shadow:0 -1px #ffffff18}
-section{max-width:620px;margin:auto}
-h3{font-size:17px;font-weight:600;margin:0 auto 0 0}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
-.grid button{background:#2e3036;padding:11px 14px;align-items:flex-start;flex-direction:column;gap:6px;font-size:18px;font-variant-numeric:tabular-nums}
-small{display:flex;align-items:center;gap:7px;font-size:14px;color:#c1c3cb;font-weight:400}
-i{border-radius:7px;width:25px;height:25px;display:inline-block}
-#settings .row{margin:9px 0}
-#settings .row:first-child{margin:0;justify-content:space-between}
-#settings button{background:#303239;padding:0 13px}
-#settings .on,#settings #ok{color:#121921;background:var(--blue)}
-#settings input{text-align:center;width:52%;font-size:32px;font-weight:600;user-select:text}
-#settings input:focus{outline:2px solid var(--blue);border-radius:10px}
-#settings .big{width:55px;height:54px;font-size:26px;touch-action:none;-webkit-touch-callout:none}
-#ruler{height:56px;display:block;width:100%;touch-action:none;cursor:ew-resize}
-#settings input[type=range]{width:100%;height:50px;accent-color:var(--blue)}
-#settings input[type=color]{height:60px;width:100%}
-#settings .palette{flex-wrap:wrap}
-#settings .palette button{border:2px solid #ffffff35}
+:root{--ink:#202139;--muted:#676980;--accent:#6146ec;--line:#e6e6ef;--soft:#f3f3f8;--shadow:0 6px 25px #21244514,0 1px 4px #2022440d}
+body{margin:0;color:var(--ink);font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;overscroll-behavior:none;user-select:none;-webkit-user-select:none;overflow:hidden;background:white}
+#app{display:flex;flex-direction:column;height:100dvh}
+button,input,select,textarea{font:inherit;color:inherit;min-width:0;border:none;border-radius:13px;outline-offset:2px}
+button{cursor:pointer;background:transparent;display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:44px;min-height:44px;font-size:15px;font-weight:550;padding:0 10px;touch-action:manipulation;white-space:nowrap}
+button:disabled{opacity:.3;cursor:default}
+button:not(:disabled):active{transform:scale(.96)}
+@media(hover:hover){button:not(:disabled):hover{background-color:#ecebf8;color:var(--accent)}}
+svg{display:block;flex-shrink:0}
+header,.row,nav,#context,#status{display:flex;align-items:center;gap:6px}
+header{padding:calc(8px + env(safe-area-inset-top)) 12px 8px;gap:2px;border-bottom:1px solid var(--line);z-index:1}
+#brand{font-weight:780;letter-spacing:-.7px;font-size:21px;padding:0 6px}
+#brand svg{color:var(--accent)}
+.grow{flex:1}
+.primary,button.primary:hover{background:var(--accent);color:white}
+.active,.active:hover{background:#eeeaff;color:var(--accent)}
+.danger{color:#c63053}
+main{flex:1;min-height:0;position:relative;overflow:hidden;background:radial-gradient(#d5d5e0 .95px,transparent 1px) center/18px 18px,#f0f0f6}
+#stage{position:absolute;width:100%;height:100%;touch-action:none;-webkit-touch-callout:none}
+#status{position:absolute;inset:10px 12px auto;pointer-events:none;justify-content:space-between}
+#status button{background:white;box-shadow:var(--shadow);font-size:14px;min-height:40px;padding:0 13px;pointer-events:auto}
+#file{max-width:65%}
+#name{overflow:hidden;text-overflow:ellipsis}
+#toast{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;padding:10px 15px;border-radius:14px;font-size:14px;max-width:94%;width:max-content;text-align:center;pointer-events:none}
+footer{padding:0 0 env(safe-area-inset-bottom);box-shadow:0 -1px 0 #1616310a;z-index:2;background:white}
+nav,#context{justify-content:center;margin:auto}
+nav{gap:3px;padding:7px 6px;max-width:580px}
+nav button{flex:1;flex-direction:column;gap:4px;padding:5px 0;font-size:12px;min-width:0;height:57px;letter-spacing:-.2px}
+#context{min-height:56px;padding:5px 9px;border-bottom:1px solid var(--line);font-size:14px;gap:3px}
+#context span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#context button{padding:0 9px;font-size:14px}
+#context i,.chip{width:24px;height:24px;border-radius:50%;border:1px solid #2222;display:inline-block;flex:none}
+#sheet{padding:6px 14px 12px;overflow:auto;max-height:51dvh;max-width:600px;margin:auto;overscroll-behavior:contain}
+#sheet h3{font-size:17px;margin:0 auto 0 3px}
+#sheet .row{margin-bottom:7px}
+#sheet .row:last-child{margin-bottom:0}
+#sheet button:not(.primary,.active,.swatch){background:var(--soft)}
+#sheet .row>button{flex-shrink:0}
+#sheet .row.wrap{flex-wrap:wrap}
+#sheet .row.wrap button{flex:auto}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.grid button{padding:8px 11px;justify-content:space-between;white-space:normal;text-align:left;overflow-wrap:anywhere;min-height:50px}
+.grid strong{font-weight:600;max-width:55%;text-align:right}
+small{font-size:14px;color:var(--muted);font-weight:450}
+input,textarea,select{background:var(--soft);padding:11px;width:100%;min-height:46px;user-select:text;-webkit-user-select:text}
+input[type=range]{accent-color:var(--accent);padding:0;margin:0}
+input[type=color]{padding:4px;width:60px}
+#num{background:white;font-weight:650;font-size:30px;text-align:center;padding:5px 0}
+#sheet .big{width:56px;height:54px;font-size:26px;touch-action:none;-webkit-touch-callout:none}
+#ruler{width:100%;height:58px;touch-action:none;cursor:ew-resize}
+.swatches{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin:8px 0}
+.swatch{border-radius:13px;min-width:0;box-shadow:inset 0 0 0 1px #0001}
+.chosen{outline:2px solid var(--ink);outline-offset:1px}
+.list{overflow:auto;max-height:31dvh}
+.list button{overflow:hidden;text-overflow:ellipsis;justify-content:flex-start}
+.list .row>button.grow{flex:1;overflow:hidden}
+.list span{overflow:hidden;text-overflow:ellipsis}
 [hidden]{display:none!important}
-@media(max-height:700px){.grid button{padding:7px 10px;gap:3px}.grid{gap:5px;margin-top:4px}footer{padding-bottom:8px}#settings .row{margin:4px 0}#zoom{top:0}}
-@media(max-height:490px) and (orientation:landscape){body{display:grid;grid-template-columns:1fr 345px;grid-template-rows:auto 1fr}header{grid-column:span 2}footer{overflow:auto}}
-@media(min-width:800px) and (min-height:491px){body{display:grid;grid-template-columns:1fr 365px;grid-template-rows:auto 1fr}header{grid-column:span 2}footer{border-radius:0;overflow:auto}}
+@media(min-width:760px){header{padding:10px 22px;gap:8px}#status{inset:18px 22px auto}footer{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);width:560px;border-radius:23px;box-shadow:var(--shadow);padding:3px 8px}#sheet{max-height:43dvh}main{padding-bottom:150px}#toast{bottom:155px}}
+@media(max-width:370px){header{padding-inline:4px}#context button{padding:0 5px;min-width:39px}#brand{font-size:18px}nav button{font-size:11px}#sheet{padding-inline:8px}.grid button{font-size:14px;padding:6px}}
+@media(max-height:500px){#sheet{max-height:65dvh}nav button{height:44px}nav button span{display:none}header{padding-block:2px}}
 </style>
-<header><svg width="32" height="32" viewBox="0 0 32 32"><path fill="#ff7047" d="M1 4h9l7 15L23 4h8L20 28h-7Z"/><circle cx="16.5" cy="23" r="3" fill="#202125"/></svg><b>Виктор</b><button id="undo" aria-label="Отменить"></button><button id="redo" aria-label="Повторить"></button><button id="download">SVG</button></header>
-<main><svg id="stage"></svg><button id="zoom" aria-label="Масштаб"></button></main>
-<footer><section id="home"><div class="row"><i id="sample"></i><h3>Прямоугольник</h3><button id="reset" aria-label="Сбросить фигуру"></button></div><div class="grid" id="props"></div></section><section id="settings" hidden></section></footer>
-<script src="editor.js"></script></html>
+</head>
+<body>
+<div id="app">
+<header>
+<button id="brand" data-act="projects" aria-label="Виктор — проекты"><svg width="32" height="32" viewBox="0 0 32 32"><path fill="currentColor" d="M1 4h9l7 15L23 4h8L20 28h-7Z"/><circle cx="16.5" cy="23" r="3" fill="white"/></svg>Виктор</button>
+<div class="grow"></div><div class="row" id="actions"></div>
+</header>
+<main><svg id="stage" xmlns="http://www.w3.org/2000/svg" aria-label="Холст"></svg>
+<div id="status"><button id="file" data-act="projects"><span id="name"></span></button><button id="zoom" data-act="zoom"></button></div>
+<div id="toast" role="status" hidden></div></main>
+<footer><div id="context"></div><nav></nav><section id="sheet" hidden></section></footer>
+</div>
+<script src="studio.js?v=2"></script>
+</body></html>
