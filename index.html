@@ -114,7 +114,7 @@ canvas+i{position:absolute;width:18px;height:18px;border:2px solid white;border-
 #scrubTip .swatch{min-height:32px}
 
 @media (orientation:portrait){
- footer.dock{position:absolute;left:50%;transform:translateX(-50%);bottom:max(14px,env(safe-area-inset-bottom,0px));width:min(560px,100% - 24px);padding:3px 8px;border-radius:23px;box-shadow:var(--shadow)}
+ footer.dock{position:absolute;left:50%;transform:translateX(-50%);--dock-gap:12px;bottom:var(--dock-gap);width:min(560px,100% - 2 * var(--dock-gap));padding:3px 8px;border-radius:23px;box-shadow:var(--shadow)}
  footer.dock nav{padding:7px 0}
  footer.dock nav button{flex:1;height:44px}
  footer.dock nav button span{display:none}
@@ -122,7 +122,7 @@ canvas+i{position:absolute;width:18px;height:18px;border:2px solid white;border-
  footer.dock #context button{padding-inline:clamp(4px,2vw,9px)}
 }
 @media (orientation:portrait) and (max-width:375px){
- footer.dock{width:calc(100% - 16px);padding-inline:5px}
+ footer.dock{--dock-gap:8px;padding-inline:5px}
  footer.dock #context button{padding-inline:4px;gap:4px;font-size:13px}
 }
 </style>
@@ -138,5 +138,5 @@ canvas+i{position:absolute;width:18px;height:18px;border:2px solid white;border-
 <div id="toast" role="status" hidden></div></main>
 <footer><div id="context"></div><nav></nav><section id="sheet" hidden></section></footer>
 </div>
-<script src="studio.js?v=9"></script>
+<script src="studio.js?v=10"></script>
 </body></html>

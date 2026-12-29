@@ -629,7 +629,7 @@ async function checkRelease(){
   if(!response.ok||!panel.isConnected)return
   const html=await response.text()
   const version=Number(html.match(/studio[.]js[?]v=([0-9]+)/)?.[1])
-  if(version>9&&panel.isConnected&&storageOK){
+  if(version>10&&panel.isConnected&&storageOK){
    const b=document.createElement('button')
    b.className='active';b.textContent='Обновить Виктор'
    b.onclick=()=>{url.searchParams.delete('check');url.searchParams.set('v',version);location.replace(url)}
@@ -638,7 +638,7 @@ async function checkRelease(){
  }catch{}
 }
 function projects(){
- openPanel('projects','Проекты · 0.9',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.10',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
  checkRelease()
 }
 function canvasPanel(fresh){
