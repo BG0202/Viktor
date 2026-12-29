@@ -1065,6 +1065,14 @@ function layerThumb(o){
  return '<svg width="'+size+'" height="'+size+'" viewBox="'+[-pad,-pad,o.w+2*pad,o.h+2*pad].join(' ')+'" style="flex:none;pointer-events:none">'+shape(t,false)+'</svg>'
 }
 function layers(){
+ if(mode!=='layers'){
+  fit()
+  const b=workspace(true),items=doc.items.filter(o=>!o.hidden)
+  if(items.length){
+   const f=frameFor(items),x=Math.min(b.x,f.x-f.w/2),y=Math.min(b.y,f.y-f.h/2)
+   focusId={x,y,w:Math.max(b.x+b.w,f.x+f.w/2)-x,h:Math.max(b.y+b.h,f.y+f.h/2)-y}
+  }else focusId=b
+ }
  const list=[]
  for(const b of [...doc.boards,{id:null,title:'Вне холстов'}]){
   const entries=doc.items.map((o,i)=>({o,i})).filter(({o})=>o.board===b.id).reverse()
