@@ -805,6 +805,7 @@ function projectAction(action,id){
 }
 function previewProject(id){
  if(mode!=='projects')return
+ if(id===demoId){switchDoc(builtinDemo(),false,true);projectAction('keep',id);return}
  if(id!==doc.id){
   if(!storageOK)return toast('Сначала сохрани текущий проект')
   let next
@@ -1890,5 +1891,5 @@ stage.addEventListener('wheel',e=>{
 },{passive:false})
 new ResizeObserver(()=>{draw();if($('num'))syncNumber();if(mode==='dimensions')sizeTicks()}).observe(stage)
 ensureBoards(doc)
-if(!emptyLibrary){migrate();repairFrames();persist()}
+if(!emptyLibrary)migrate();repairFrames();persist()
 refresh()
