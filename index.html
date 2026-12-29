@@ -209,9 +209,18 @@ footer.browsing{
 #accountDialog p{overflow-wrap:anywhere}
 #accountDialog button,#accountDialog a{display:flex;width:100%;justify-content:center;align-items:center;min-height:44px;border-radius:13px;margin-top:8px;text-decoration:none;font-weight:600}
 #accountDialog a{background:#0077ff;color:white}
+#startup{position:fixed;inset:0;z-index:2147483647;background:white;display:grid;place-items:center;transition:opacity .28s ease}
+#startup .startup-brand{display:flex;flex-direction:column;align-items:center;gap:14px;color:var(--ink);font-size:30px;font-weight:780;letter-spacing:-1px}
+#startup svg{color:var(--accent);animation:startup-logo 1.4s ease-in-out infinite}
+#startup circle{transform-origin:16.5px 23px;animation:startup-dot 1.4s ease-in-out infinite}
+#startup.done{opacity:0;pointer-events:none}
+@keyframes startup-logo{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+@keyframes startup-dot{0%,100%{transform:scale(1)}50%{transform:scale(.65)}}
+@media(prefers-reduced-motion:reduce){#startup svg,#startup circle{animation:none}#startup{transition:none}}
 </style>
 </head>
 <body>
+<div id="startup" role="status" aria-label="Загрузка Виктора"><div class="startup-brand"><svg width="84" height="84" viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M1 4h9l7 15L23 4h8L20 28h-7Z"/><circle cx="16.5" cy="23" r="3" fill="#FFB800"/></svg><span>Виктор</span></div></div>
 <div id="app">
 <header>
 <button id="brand" data-act="projects" aria-label="Виктор — проекты"><svg width="32" height="32" viewBox="0 0 32 32"><path fill="currentColor" d="M1 4h9l7 15L23 4h8L20 28h-7Z"/><circle cx="16.5" cy="23" r="3" fill="#FFB800"/></svg>Виктор</button>
@@ -222,7 +231,11 @@ footer.browsing{
 <div id="toast" role="status" hidden></div></main>
 <footer><div id="context"></div><nav></nav><section id="sheet" hidden></section></footer>
 </div>
-<script src="studio.js?v=20"></script>
+<script>
+window.finishStartup=()=>{const el=document.getElementById('startup');if(!el)return;requestAnimationFrame(()=>requestAnimationFrame(()=>{el.classList.add('done');setTimeout(()=>el.remove(),300)}))};
+window.addEventListener('error',e=>{if(e.target?.id==='studioScript'){const el=document.getElementById('startup');if(el)el.querySelector('span').textContent='Не удалось загрузить Виктор. Обновите страницу.'}},true);
+</script>
+<script id="studioScript" src="studio.js?v=21"></script>
 <dialog id="accountDialog"><h2>Профиль</h2><p id="accountName">Проверяем аккаунт…</p><a id="accountLogin" href="/auth/vk/login" hidden>Войти через VK ID</a><button id="accountLogout" class="danger" hidden>Выйти</button><button id="accountClose">Закрыть</button></dialog>
 <script>
 (()=>{const b=document.getElementById('accountButton'),d=document.getElementById('accountDialog'),n=document.getElementById('accountName'),l=document.getElementById('accountLogin'),o=document.getElementById('accountLogout'),icon=b.innerHTML;
