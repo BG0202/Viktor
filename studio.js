@@ -28,11 +28,23 @@ const clone=o=>JSON.parse(JSON.stringify(o)), clamp=(v,l,h)=>Math.max(l,Math.min
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8)
 const base=(type,x,y,w,h,fill='#6151ed')=>({id:uid(),type,x,y,w,h,fill,stroke:'#172549',sw:0,a:0,o:100,r:[0,0,0,0]})
 const empty=(title='Без названия',w=1080,h=1080)=>({id:uid(),title,w,h,bg:'#ffffff',items:[]})
+// Measure the same SVG geometry that is drawn, including closing and smoothed segments.
+function curveBox(points,closed,smooth){
+ const el=document.createElementNS('http://www.w3.org/2000/svg','path')
+ el.setAttribute('d',path(points,closed,smooth))
+ el.setAttribute('visibility','hidden')
+ stage.append(el)
+ try{return el.getBBox()}finally{el.remove()}
+}
 function fromPoints(type,pts,closed,fill,sw=0,stroke='#172549'){
  let x=Infinity,y=Infinity,X=-Infinity,Y=-Infinity
  for(const [u,v] of pts){x=Math.min(x,u);y=Math.min(y,v);X=Math.max(X,u);Y=Math.max(Y,v)}
+ if(type==='pencil'||type==='pen'&&pts.some(p=>p[2]||p[3])){
+  const box=curveBox(pts,closed,type==='pencil')
+  x=box.x;y=box.y;X=x+box.width;Y=y+box.height
+ }
  const w=Math.max(X-x,1),h=Math.max(Y-y,1)
- return {...base(type,x+w/2,y+h/2,w,h,fill),sw,stroke,closed,pts:pts.map(([u,v,p=0,q=0])=>[(u-x)/w,(v-y)/h,p/w,q/h])}
+ return {...base(type,x+w/2,y+h/2,w,h,fill),sw,stroke,closed,curveFrame:true,pts:pts.map(([u,v,p=0,q=0])=>[(u-x)/w,(v-y)/h,p/w,q/h])}
 }
 function example(){
  const d=empty('Алтай',1000,1000),ink='#172549',cream='#fff3dc'
@@ -185,7 +197,7 @@ function commit(old){
 }
 function change(fn){let old=clone(doc);fn();commit(old)}
 function switchDoc(d){
- doc=d;selectIds();tool='select';mode='';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();persist();refresh()
+ doc=d;repairFrames();selectIds();tool='select';mode='';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();persist();refresh()
 }
 function fit(){zoom=1;pan=[0,0]}
 const rotate=([x,y],a)=>{let t=a*Math.PI/180;return [x*Math.cos(t)-y*Math.sin(t),x*Math.sin(t)+y*Math.cos(t)]}
@@ -629,7 +641,7 @@ async function checkRelease(){
   if(!response.ok||!panel.isConnected)return
   const html=await response.text()
   const version=Number(html.match(/studio[.]js[?]v=([0-9]+)/)?.[1])
-  if(version>11&&panel.isConnected&&storageOK){
+  if(version>12&&panel.isConnected&&storageOK){
    const b=document.createElement('button')
    b.className='active';b.textContent='Обновить Виктор'
    b.onclick=()=>{url.searchParams.delete('check');url.searchParams.set('v',version);location.replace(url)}
@@ -638,7 +650,7 @@ async function checkRelease(){
  }catch{}
 }
 function projects(){
- openPanel('projects','Проекты · 0.11',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.12',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
  checkRelease()
 }
 function canvasPanel(fresh){
@@ -1040,10 +1052,22 @@ document.addEventListener('keydown',e=>{
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();run(e.shiftKey?'redo':'undo')}
  if(obj()&&tool==='select'&&['Delete','Backspace'].includes(e.key))run('trash')
 })
-function reframe(o){
+function repairFrames(){
+ for(const o of doc.items){
+  if(o.pts&&!o.curveFrame&&(o.type==='pen'||o.type==='pencil')){
+   reframe(o,true)
+  }
+ }
+}
+function reframe(o,preservePaint=false){
  const ps=coords(o),f=fromPoints(o.type,ps,o.closed,o.fill)
  const [x,y]=world(o,f.x,f.y)
- Object.assign(o,{x,y,w:f.w,h:f.h,pts:f.pts})
+ if(preservePaint&&isGradient(o.fill)&&!asGradient(o.fill).legacy){
+  const g=o.fill
+  const remap=([u,v])=>[(u*o.w-f.x+f.w/2)/f.w,(v*o.h-f.y+f.h/2)/f.h]
+  o.fill={...g,a:remap(g.a),b:remap(g.b)}
+ }
+ Object.assign(o,{x,y,w:f.w,h:f.h,pts:f.pts,curveFrame:true})
 }
 const fingers=new Map()
 const position=e=>{let b=stage.getBoundingClientRect();return [e.clientX-b.left,e.clientY-b.top]}
@@ -1204,4 +1228,4 @@ stage.addEventListener('wheel',e=>{
  const s=screenPt(at);pan=pan.map((v,i)=>v+p[i]-s[i]);draw()
 },{passive:false})
 new ResizeObserver(()=>{draw();if($('num'))syncNumber();if(mode==='dimensions')sizeTicks()}).observe(stage)
-migrate();persist();refresh()
+migrate();repairFrames();persist();refresh()
