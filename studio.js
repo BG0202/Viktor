@@ -2133,4 +2133,4 @@ stage.addEventListener('wheel',e=>{
 },{passive:false})
 new ResizeObserver(()=>{draw();if($('num'))syncNumber();if(mode==='dimensions')sizeTicks()}).observe(stage)
 document.body.inert=true
-initStorage().then(()=>{ensureBoards(doc);repairFrames();refresh();document.body.inert=false}).catch(()=>{storageOK=false;failed=true;ensureBoards(doc);refresh();document.body.inert=false;toast('Не удалось открыть локальную базу. Данные не удалены')})
+initStorage().then(()=>{ensureBoards(doc);repairFrames();refresh();document.body.inert=false;window.finishStartup?.()}).catch(()=>{storageOK=false;failed=true;ensureBoards(doc);refresh();document.body.inert=false;toast('Не удалось открыть локальную базу. Данные не удалены');window.finishStartup?.()})
