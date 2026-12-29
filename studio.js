@@ -860,8 +860,18 @@ function projectGrip(){
  header.onlostpointercapture=header.onpointercancel=()=>{drag=null}
  grip.onclick=e=>{if(!e.detail)setHeight(sheet.offsetHeight>innerHeight*.41?180:innerHeight*.58)}
 }
+async function exportProject(){
+ try{
+  const name=doc.title.trim().replace(/[\\/:*?"<>|]/g,'-').replace(/\.viktor$/i,'')||'Виктор'
+  const file=new File([JSON.stringify({format:'viktor',version:1,project:doc})],name+'.viktor',{type:'application/octet-stream'})
+  if(appleMobile&&navigator.canShare?.({files:[file]})){
+   try{await navigator.share({files:[file]});return}catch(e){if(e.name==='AbortError')return}
+  }
+  saveFile(file)
+ }catch{toast('Не удалось экспортировать проект')}
+}
 function projects(){
- openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый проект','plus','primary')+btn('rename','Имя','props'),'wrap')+'<div class="list">'+([demoProject,...library].map(p=>row(projectRow(p))).join(''))+'</div><small>'+(storageOK?'Хранятся на устройстве':pending?'Сохранение…':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый проект','plus','primary')+btn('rename','Имя','props')+btn('exportProject','Сохранить .viktor','export'),'wrap')+'<div class="list">'+([demoProject,...library].map(p=>row(projectRow(p))).join(''))+'</div><small>'+(storageOK?'Хранятся на устройстве':pending?'Сохранение…':'Автосохранение недоступно')+'</small>')
  projectGrip()
  checkRelease()
 }
@@ -1176,7 +1186,7 @@ function exportPanel(){
  const mm=display(o.w,'mm')+' × '+display(o.h,'mm')+' мм'
  const note=o.print?mm+' · RGB · '+(o.flat?'Растр '+o.width+' × '+o.height+' px'+(ex.render==='auto'?' для сохранения эффектов EPS':''):'Вектор. Текст и сложные эффекты — растр.'):
   f==='svg'?mm+' · Вектор, текст остаётся текстом':f==='ico'?'PNG внутри ICO · пропорции сохранены':f==='png'||f==='tiff'?'Без потерь · RGB':f==='webp'?'DPI задаёт размер в пикселях.':'RGB'
- const tabs=Object.entries(formatNames).map(([k,t])=>btn('format:'+k,t,'',k===f?'active':'')).join('')
+ const tabs=Object.entries(formatNames).map(([k,t])=>btn('format:'+k,t,'',k===f?'active':'')).join('')+btn('exportProject','VIKTOR')
  openPanel('export','Экспорт','<div id="output"><div class="outFormats">'+tabs+'</div><div class="outFields"><label>Имя<input id="outName" maxlength="100" value="'+esc(ex.name)+'"></label>'+fields+'</div><small id="outInfo">'+note+'</small><div class="outActions">'+btn('save',(appleMobile?'Сохранить ':'Скачать ')+formatNames[f],'export','primary')+(!appleMobile&&navigator.canShare?btn('shareFile','Поделиться'):'')+'</div></div>')
  const reset=()=>{$('outBackup')?.remove();readyFile=null;ex.name=$('outName').value;$('outInfo').textContent=note}
  $('outName').oninput=reset
@@ -1534,6 +1544,7 @@ function run(action){
  case 'abort':draft=null;break
  case 'openPath':case 'closedPath':return finishPath(a==='closedPath')
  case 'projects':return projects()
+ case 'exportProject':return exportProject()
  case 'new':return canvasPanel(true)
  case 'canvas':return canvasPanel(false)
  case 'rename':return openPanel('rename','Имя проекта','<input id="projectTitle" aria-label="Имя проекта" maxlength="70" value="'+esc(doc.title)+'">',true)
