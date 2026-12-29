@@ -785,7 +785,7 @@ function projectRow(p,confirming=false){
  const name=btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')
  if(p.id===demoId)return name+'<small>Встроенный пример</small>'
  if(confirming)return name+btn('erase:'+p.id,'Удалить','','danger')+ico('keep:'+p.id,'Отмена','close')
- return name+'<small>'+(p.count>1?'Холсты · '+p.count:rd(p.w)+' × '+rd(p.h)+' px')+'</small>'+ico('removeProject:'+p.id,'Удалить проект «'+p.title+'»','trash','danger')
+ return name+'<small>'+(p.count>1?'Холсты · '+p.count:rd(p.w)+' × '+rd(p.h)+' px')+'</small>'+'<button data-act="projectMenu:'+p.id+'" aria-label="Действия проекта" style="min-width:40px;justify-content:center;font-size:22px">⋯</button>'
 }
 async function projectAction(action,id){
  const p=library.find(p=>p.id===id)
@@ -860,10 +860,10 @@ function projectGrip(){
  header.onlostpointercapture=header.onpointercancel=()=>{drag=null}
  grip.onclick=e=>{if(!e.detail)setHeight(sheet.offsetHeight>innerHeight*.41?180:innerHeight*.58)}
 }
-async function exportProject(){
+async function exportProject(project=doc){
  try{
-  const name=doc.title.trim().replace(/[\\/:*?"<>|]/g,'-').replace(/\.viktor$/i,'')||'Виктор'
-  const file=new File([JSON.stringify({format:'viktor',version:1,project:doc})],name+'.viktor',{type:'application/octet-stream'})
+  const name=project.title.trim().replace(/[\\/:*?"<>|]/g,'-').replace(/\.viktor$/i,'')||'Виктор'
+  const file=new File([JSON.stringify({format:'viktor',version:1,project})],name+'.viktor',{type:'application/octet-stream'})
   if(appleMobile&&navigator.canShare?.({files:[file]})){
    try{await navigator.share({files:[file]});return}catch(e){if(e.name==='AbortError')return}
   }
@@ -917,7 +917,7 @@ function importProject(){
  input.click()
 }
 function projects(){
- openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый проект','plus','primary')+btn('rename','Имя','props')+btn('exportProject','Сохранить .viktor','export')+btn('importProject','Открыть файл','plus'),'wrap')+'<div class="list">'+([demoProject,...library].map(p=>row(projectRow(p))).join(''))+'</div><small>'+(storageOK?'Хранятся на устройстве':pending?'Сохранение…':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.'+release,'<div class="row" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:none">'+btn('new','Новый проект','plus','primary')+btn('importProject','Открыть файл','')+'</div>'+'<div class="list">'+([demoProject,...library].map(p=>row(projectRow(p))).join(''))+'</div><small>'+(storageOK?'Хранятся на устройстве':pending?'Сохранение…':'Автосохранение недоступно')+'</small>')
  projectGrip()
  checkRelease()
 }
@@ -1590,6 +1590,18 @@ function run(action){
  case 'abort':draft=null;break
  case 'openPath':case 'closedPath':return finishPath(a==='closedPath')
  case 'projects':return projects()
+ case 'projectMenu':{
+ const p=library.find(p=>p.id===k);if(!p)return
+ return openPanel('projectMenu',p.title,row(btn('projectRename:'+k,'Переименовать','props','grow'))+row(btn('projectSave:'+k,'Сохранить .viktor','export','grow'))+row(btn('projectDelete:'+k,'Удалить проект','trash','danger grow'))+row(btn('projects','Назад','','grow')))
+ }
+ case 'projectSave':{const p=k===doc.id?doc:projectCache.get(k);if(p)return exportProject(p);return}
+ case 'projectRename':{
+ if(pending||failed)return toast('Дождись сохранения проекта')
+ const p=k===doc.id?doc:projectCache.get(k);if(!p)return
+ if(k!==doc.id)switchDoc(clone(p),false)
+ return openPanel('rename','Имя проекта','<input id="projectTitle" aria-label="Имя проекта" maxlength="70" value="'+esc(doc.title)+'">',true)
+ }
+ case 'projectDelete':projects();return projectAction('removeProject',k)
  case 'importProject':return importProject()
  case 'exportProject':return exportProject()
  case 'new':return canvasPanel(true)
