@@ -436,8 +436,6 @@ function gradAction(a,k){
 }
 
 const content=live=>'<rect width="'+doc.w+'" height="'+doc.h+'" fill="'+doc.bg+'"/>'+doc.items.filter(o=>!o.hidden).map(o=>shape(o,live)).join('')
-const svgDimension=(n,physical)=>physical&&unit()==='mm'?Number((n/perUnit('mm')).toFixed(6))+'mm':Math.round(n)
-const svgFile=(physical=true)=>'<svg xmlns="http://www.w3.org/2000/svg" width="'+svgDimension(doc.w,physical)+'" height="'+svgDimension(doc.h,physical)+'" viewBox="0 0 '+doc.w+' '+doc.h+'">'+content(false)+'</svg>'
 const screenPt=([x,y])=>[offset[0]+x*scale,offset[1]+y*scale]
 const dot=([x,y],k,r=6,color='white')=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+color+'" stroke="#6146ec" stroke-width="2"/><circle cx="'+x+'" cy="'+y+'" r="16" fill="transparent" data-h="'+k+'"/>'
 // SVG uses 96 document pixels per inch. Zoom never enters these conversions.
@@ -676,7 +674,7 @@ async function checkRelease(){
   if(!response.ok||!panel.isConnected)return
   const html=await response.text()
   const version=Number(html.match(/studio[.]js[?]v=([0-9]+)/)?.[1])
-  if(version>14&&panel.isConnected&&storageOK){
+  if(version>15&&panel.isConnected&&storageOK){
    const b=document.createElement('button')
    b.className='active';b.textContent='Обновить Виктор'
    b.onclick=()=>{url.searchParams.delete('check');url.searchParams.set('v',version);location.replace(url)}
@@ -685,7 +683,7 @@ async function checkRelease(){
  }catch{}
 }
 function projects(){
- openPanel('projects','Проекты · 0.14',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.15',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
  checkRelease()
 }
 function canvasPanel(fresh){
@@ -870,18 +868,340 @@ function finishPanel(ok){
  }
  closePanel()
 }
-async function download(format){
- let blob=new Blob([svgFile(format==='svg')],{type:'image/svg+xml;charset=utf-8'})
- if(format!=='svg'){
- const url=URL.createObjectURL(blob),im=new Image();im.src=url
- try{await im.decode()}finally{URL.revokeObjectURL(url)}
- const canvas=document.createElement('canvas');canvas.width=im.naturalWidth;canvas.height=im.naturalHeight
- const ctx=canvas.getContext('2d')
- if(format==='jpg'){ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height)}
- ctx.drawImage(im,0,0)
- blob=await new Promise(resolve=>canvas.toBlob(resolve,format==='jpg'?'image/jpeg':'image/png',.96))
+// Exports use document coordinates, independent of screen zoom.
+const formatNames={svg:'SVG',pdf:'PDF',eps:'EPS',png:'PNG',jpg:'JPEG',webp:'WebP',tiff:'TIFF',ico:'ICO'}
+const webpOK=document.createElement('canvas').toDataURL('image/webp').startsWith('data:image/webp')
+if(!webpOK)delete formatNames.webp
+let ex,readyFile
+function beginExport(){
+ ex={fmt:'svg',name:doc.title,bg:'original',area:'page',dpi:96,print:300,quality:92,icon:256,units:unit(),render:'auto'}
+ try{
+  const prefs=JSON.parse(localStorage.getItem('viktor.export')||'{}')
+  for(const key of ['fmt','dpi','print','quality','icon','render'])if(key in prefs)ex[key]=prefs[key]
+  if(!Object.hasOwn(formatNames,ex.fmt))ex.fmt='svg'
+ }catch{}
+ exportPanel()
+}
+function exportArea(options){
+ let items=doc.items.filter(o=>!o.hidden),x=0,y=0,w=doc.w,h=doc.h
+ if(options.area==='selection'&&chosen().length){
+  items=chosen()
+  const b=frameFor(items),pad=Math.max(...items.map(o=>o.sw||0))/2
+  x=b.x-b.w/2-pad;y=b.y-b.h/2-pad;w=b.w+2*pad;h=b.h+2*pad
  }
- const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=doc.title+'.'+format;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+ return {items,x,y,w,h}
+}
+function exportSpec(options){
+ const {fmt,bg}=options,area=exportArea(options)
+ const print=fmt==='pdf'||fmt==='eps',icon=fmt==='ico'
+ const dpi=print?options.print:options.dpi
+ const width=icon?options.icon:Math.max(1,Math.round(area.w*dpi/96))
+ const height=icon?options.icon:Math.max(1,Math.round(area.h*dpi/96))
+ let paper=bg==='original'?doc.bg:bg
+ if(['jpg','eps','tiff'].includes(fmt)&&paper==='none')paper='#ffffff'
+ const flat=print&&(options.render==='flat'||fmt==='eps'&&area.items.some(o=>o.o<100||isGradient(o.fill)&&(!solidGradient(o.fill)||o.type==='text')||o.type==='text'&&o.sw))
+ return {...options,...area,print,dpi,width,height,paper,flat}
+}
+function solidGradient(fill){
+ const g=asGradient(fill)
+ return !g.legacy&&g.stops.every((s,i)=>s.alpha===100&&(!i||s.p>g.stops[i-1].p))&&Math.hypot(g.a[0]-g.b[0],g.a[1]-g.b[1])>0
+}
+function exportPanel(){
+ readyFile=null
+ const o=exportSpec(ex),f=o.fmt
+ const select=(key,label,values)=>'<label>'+label+'<select data-opt="'+key+'">'+Object.entries(values).map(([v,t])=>'<option value="'+v+'" '+(String(ex[key])===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label>'
+ let fields=''
+ if(chosen().length)fields+=select('area','Область',{page:'Весь холст',selection:'Выделение ('+chosen().length+')'})
+ const opaque=['jpg','eps','tiff'].includes(f)
+ fields+=select('bg','Фон',{original:opaque&&doc.bg==='none'?'Белый':'Как на холсте',...(!opaque?{none:'Прозрачный'}:{}),'#ffffff':'Белый','#000000':'Чёрный'})
+ if(f==='svg')fields+=select('units','Размеры',{px:'Пиксели',mm:'Миллиметры',fluid:'Адаптивный'})
+ else if(f==='ico')fields+=select('icon','Размер',Object.fromEntries([16,32,48,64,128,256].map(n=>[n,n+' × '+n+' px'])))
+ else if(o.print){
+  fields+=select('render','Графика',{auto:'Вектор + растр',flat:'Растр целиком'})
+  fields+=select('print','Растр, DPI',{96:96,150:150,300:300,600:600})
+ }else{
+  fields+=select('dpi','Разрешение',{48:'0,5× · 48 DPI',96:'1× · 96 DPI',150:'150 DPI',192:'2× · 192 DPI',288:'3× · 288 DPI',300:'300 DPI',384:'4× · 384 DPI',600:'600 DPI',...(![48,96,150,192,288,300,384,600].includes(ex.dpi)?{[ex.dpi]:'Свой размер'}:{})})
+  fields+='<label>Размер, px<div class="outDims"><input id="outW" inputmode="numeric" aria-label="Ширина файла" value="'+o.width+'"> × <input id="outH" inputmode="numeric" aria-label="Высота файла" value="'+o.height+'"></div></label>'
+ }
+ if(['jpg','webp'].includes(f))fields+='<label>Качество <b id="outQ">'+ex.quality+'%</b><input type="range" min="1" max="100" value="'+ex.quality+'" id="quality"></label>'
+ const mm=display(o.w,'mm')+' × '+display(o.h,'mm')+' мм'
+ const note=o.print?mm+' · RGB · '+(o.flat?'Растр '+o.width+' × '+o.height+' px'+(ex.render==='auto'?' для сохранения эффектов EPS':''):'Вектор. Текст и сложные эффекты — растр.'):
+  f==='svg'?mm+' · Вектор, текст остаётся текстом':f==='ico'?'PNG внутри ICO · пропорции сохранены':f==='png'||f==='tiff'?'Без потерь · RGB':f==='webp'?'DPI задаёт размер в пикселях.':'RGB'
+ const tabs=Object.entries(formatNames).map(([k,t])=>btn('format:'+k,t,'',k===f?'active':'')).join('')
+ openPanel('export','Экспорт','<div id="output"><div class="outFormats">'+tabs+'</div><div class="outFields"><label>Имя<input id="outName" maxlength="100" value="'+esc(ex.name)+'"></label>'+fields+'</div><small id="outInfo">'+note+'</small><div class="outActions">'+btn('save','Скачать '+formatNames[f],'export','primary')+(navigator.canShare?btn('shareFile','Поделиться'):'')+'</div></div>')
+ const reset=()=>{readyFile=null;ex.name=$('outName').value;$('outInfo').textContent=note}
+ $('outName').oninput=reset
+ sheet.querySelectorAll('[data-opt]').forEach(el=>el.onchange=()=>{
+  const k=el.dataset.opt
+  ex[k]=['icon','dpi','print'].includes(k)?Number(el.value):el.value
+  exportPanel()
+ })
+ if($('quality'))$('quality').oninput=e=>{reset();ex.quality=+e.target.value;$('outQ').textContent=ex.quality+'%'}
+ for(const axis of ['W','H']){
+  const el=$('out'+axis)
+  if(!el)continue
+  el.oninput=()=>{
+   reset()
+   const n=Number(el.value)
+   if(!Number.isInteger(n)||n<1||n>16384){el.setAttribute('aria-invalid','true');return}
+   el.removeAttribute('aria-invalid')
+   ex.dpi=n*96/(axis==='W'?o.w:o.h)
+   const next=exportSpec(ex),other=$('out'+(axis==='W'?'H':'W'))
+   other.value=axis==='W'?next.height:next.width
+   other.removeAttribute('aria-invalid')
+   const sel=sheet.querySelector('[data-opt=dpi]')
+   if(!sel.querySelector('[value=custom]'))sel.add(new Option('Свой размер','custom'))
+   sel.value='custom';sel.querySelector('[value=custom]').disabled=true
+  }
+ }
+}
+function exportSVG(o,bitmap=false){
+ const {x,y,w,h,width,height,paper,items}=o
+ const size=n=>o.units==='mm'?Number((n*25.4/96).toFixed(6))+'mm':Number(n.toFixed(5))
+ const attrs=bitmap?'width="'+width+'" height="'+height+'"':o.units==='fluid'?'':'width="'+size(w)+'" height="'+size(h)+'"'
+ const bg=paper==='none'?'':'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="'+paper+'"/>'
+ return '<svg xmlns="http://www.w3.org/2000/svg" '+attrs+' viewBox="'+[x,y,w,h].join(' ')+'" preserveAspectRatio="'+(o.fmt==='ico'?'xMidYMid meet':'none')+'">'+bg+items.map(t=>shape(t,false)).join('')+'</svg>'
+}
+function checkPixels(w,h){
+ if(!Number.isFinite(w*h)||w*h>16000000||Math.max(w,h)>16384)throw Error('Слишком большой файл. Уменьши размер или DPI.')
+}
+async function raster(o){
+ checkPixels(o.width,o.height)
+ const svg=exportSVG(o,true),url=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}))
+ const im=new Image(),c=document.createElement('canvas')
+ try{
+  im.src=url;await im.decode()
+  c.width=o.width;c.height=o.height
+  const ctx=c.getContext('2d')
+  if(!ctx)throw Error('Не хватает памяти. Уменьши размер.')
+  if(o.paper!=='none'){ctx.fillStyle=o.paper;ctx.fillRect(0,0,c.width,c.height)}
+  ctx.drawImage(im,0,0,c.width,c.height)
+  return c
+ }finally{URL.revokeObjectURL(url)}
+}
+const encodeCanvas=(c,mime,q)=>new Promise((resolve,reject)=>c.toBlob(b=>b&&b.type===mime?resolve(b):reject(Error('Браузер не поддерживает этот формат или размер.')),mime,q))
+const u16=n=>[n&255,n>>>8&255],u32=n=>[...u16(n),...u16(n>>>16)]
+async function iconFile(c){
+ const png=await encodeCanvas(c,'image/png')
+ return new Blob([new Uint8Array([0,0,1,0,1,0,c.width,c.height,0,0,1,0,32,0,...u32(png.size),...u32(22)]),png],{type:'image/x-icon'})
+}
+function tiffFile(c,dpi){
+ const w=c.width,h=c.height,off=8+2+12*12+4,bits=off+6,start=bits+8
+ const tags=[[256,4,1,w],[257,4,1,h],[258,3,3,off],[259,3,1,1],[262,3,1,2],[273,4,1,start],[277,3,1,3],[278,4,1,h],[279,4,1,w*h*3],[282,5,1,bits],[283,5,1,bits],[296,3,1,2]]
+ const head=new Uint8Array([73,73,42,0,...u32(8),...u16(tags.length),...tags.flatMap(([k,t,n,v])=>[...u16(k),...u16(t),...u32(n),...u32(v)]),...u32(0),8,0,8,0,8,0,...u32(Math.round(dpi*100)),...u32(100)])
+ return new Blob([head,pixels(c).rgb],{type:'image/tiff'})
+}
+function pixels(c,alpha=false){
+ const n=c.width*c.height,data=c.getContext('2d').getImageData(0,0,c.width,c.height).data
+ const rgb=new Uint8Array(n*3),mask=alpha?new Uint8Array(n):null
+ for(let i=0;i<n;i++){
+  rgb[3*i]=data[4*i];rgb[3*i+1]=data[4*i+1];rgb[3*i+2]=data[4*i+2]
+  if(mask)mask[i]=data[i*4+3]
+ }
+ return {rgb,mask}
+}
+async function density(blob,dpi){
+ const d=clamp(Math.round(dpi),1,65535)
+ if(blob.type==='image/jpeg'){
+  const b=new Uint8Array(await blob.slice(0,20).arrayBuffer())
+  const jfif=new Uint8Array([255,224,0,16,74,70,73,70,0,1,1,1,d>>8,d,d>>8,d,0,0])
+  if(b[3]===224&&b[6]===74&&b[7]===70){
+   b[13]=1;b[14]=b[16]=d>>8;b[15]=b[17]=d
+   return new Blob([b,blob.slice(20)],{type:blob.type})
+  }
+  return new Blob([blob.slice(0,2),jfif,blob.slice(2)],{type:blob.type})
+ }
+ const b=new Uint8Array(await blob.arrayBuffer()),view=new DataView(b.buffer),ppm=Math.round(dpi/.0254)
+ const chunk=new Uint8Array([0,0,0,9,112,72,89,115,...u32(ppm).reverse(),...u32(ppm).reverse(),1,0,0,0,0])
+ let crc=-1
+ for(const v of chunk.subarray(4,17)){
+  crc^=v
+  for(let j=0;j<8;j++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)
+ }
+ new DataView(chunk.buffer).setUint32(17,~crc)
+ const parts=[b.subarray(0,33),chunk]
+ for(let i=33;i<b.length;){
+  const next=i+12+view.getUint32(i)
+  if(view.getUint32(i+4)!==0x70485973)parts.push(b.subarray(i,next))
+  i=next
+ }
+ return new Blob(parts,{type:blob.type})
+}
+// PDF and Level 3 EPS share the same local paths and page transform (96 px = 72 pt).
+const dec=n=>String(Number(n.toFixed(7))),nums=a=>a.map(dec).join(' ')
+function colorRGB(hex){
+ const h=hex.slice(1),v=parseInt(h.length===3?h.split('').map(s=>s+s).join(''):h,16)
+ return nums([v>>16&255,v>>8&255,v&255].map(n=>n/255))
+}
+function printPath(o){
+ const w=o.w,h=o.h,k=.5522847498307936
+ if(o.type==='rect'||o.type==='ellipse'){
+  const ellipse=o.type==='ellipse'
+  const radii=ellipse?[0,0,0,0]:o.r.map(r=>Math.min(w/2,h/2,r))
+  const p=[]
+  for(let i=0;i<4;i++){
+   const j=(i+1)%4,rx=ellipse?w/2:radii[j],ry=ellipse?h/2:radii[j]
+   const x=i<2?w:0,y=i===1||i===2?h:0
+   const [u,v]=[[1,0],[0,1],[-1,0],[0,-1]][i]
+   const a=x-u*rx,b=y-v*ry,c=x-v*rx,d=y+u*ry
+   if(!i)p.push(nums([ellipse?w/2:radii[0],0])+' m')
+   p.push(nums([a,b])+' l')
+   if(rx&&ry)p.push(nums([a+k*u*rx,b+k*v*ry,c+k*v*rx,d-k*u*ry,c,d])+' c')
+  }
+  return p.join(' ')+' h'
+ }
+ // These shapes use only absolute M/L/C/Z in the editor.
+ const d=shape(o,false).match(/<path d="([^"]+)"/)[1]
+ return Array.from(d.matchAll(/([MLCZ])([^MLCZ]*)/g),([,op,values])=>op==='Z'?'h':nums(values.trim().split(/\s+/).map(Number))+' '+op.toLowerCase()).join(' ')
+}
+function shade(o){
+ const g=asGradient(o.fill),linear=g.kind==='linear'
+ const [x,y]=[g.a[0]*o.w,g.a[1]*o.h],[u,v]=[g.b[0]*o.w,g.b[1]*o.h]
+ const coords=linear?[x,y,u,v]:[x,y,0,x,y,Math.hypot(u-x,v-y)]
+ const stops=g.stops.slice()
+ if(stops[0].p>0)stops.unshift({...stops[0],p:0})
+ if(stops.at(-1).p<100)stops.push({...stops.at(-1),p:100})
+ const parts=stops.slice(1).map((s,i)=>'<< /FunctionType 2 /Domain [0 1] /C0 ['+colorRGB(stops[i].c)+'] /C1 ['+colorRGB(s.c)+'] /N 1 >>')
+ const fn=parts.length===1?parts[0]:'<< /FunctionType 3 /Domain [0 1] /Functions ['+parts.join(' ')+'] /Bounds ['+nums(stops.slice(1,-1).map(s=>s.p/100))+'] /Encode ['+'0 1 '.repeat(parts.length)+'] >>'
+ return '<< /ShadingType '+(linear?2:3)+' /ColorSpace /DeviceRGB /Coords ['+nums(coords)+'] /Extend [true true] /Function '+fn+' >>'
+}
+function requiresImage(o){
+ return o.type==='text'||o.o<100||isGradient(o.fill)&&!solidGradient(o.fill)
+}
+async function pdfStream(data,attrs=''){
+ let b=new Blob([data])
+ if(typeof CompressionStream!=='undefined'&&b.size>256){
+  b=await new Response(b.stream().pipeThrough(new CompressionStream('deflate'))).blob()
+  attrs+=' /Filter /FlateDecode'
+ }
+ return new Blob(['<< '+attrs+' /Length '+b.size+' >>\nstream\n',b,'\nendstream'])
+}
+function finishPDF(objects){
+ const parts=['%PDF-1.5\n'],offsets=['0000000000 65535 f \n']
+ let pos=parts[0].length
+ objects.forEach((value,i)=>{
+  offsets.push(String(pos).padStart(10,'0')+' 00000 n \n')
+  const obj=new Blob([i+1+' 0 obj\n',value,'\nendobj\n'])
+  parts.push(obj);pos+=obj.size
+ })
+ parts.push('xref\n0 '+offsets.length+'\n',...offsets,'trailer\n<< /Size '+offsets.length+' /Root 1 0 R >>\nstartxref\n'+pos+'\n%%EOF\n')
+ return new Blob(parts,{type:'application/pdf'})
+}
+function psHex(bytes){
+ const lut=Array.from({length:256},(_,i)=>i.toString(16).padStart(2,'0'))
+ const chunks=[]
+ for(let i=0;i<bytes.length;i+=65536){
+  let str=''
+  for(let j=i;j<Math.min(i+65536,bytes.length);j++)str+=lut[bytes[j]]+(j%48===47?'\n':'')
+  chunks.push(new Blob([str]))
+ }
+ return new Blob([...chunks,'>\n'])
+}
+async function printFile(p){
+ const pdf=p.fmt==='pdf',W=dec(p.w*.75),H=dec(p.h*.75)
+ const ops=[],images=[],shades=[],objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',null,null]
+ const add=v=>objects.push(v)+' 0 R'
+ if(!pdf)ops.push('%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 '+Math.ceil(+W)+' '+Math.ceil(+H)+'\n%%HiResBoundingBox: 0 0 '+W+' '+H+'\n%%LanguageLevel: 3\n%%Pages: 1\n%%EndComments\n40 dict begin\n/q {gsave} bind def /Q {grestore} bind def /m {moveto} bind def /l {lineto} bind def /c {curveto} bind def /h {closepath} bind def /f {fill} bind def /S {stroke} bind def /rg {setrgbcolor} bind def /RG {setrgbcolor} bind def /w {setlinewidth} bind def /re {4 dict begin /hh exch def /ww exch def moveto ww 0 rlineto 0 hh rlineto ww neg 0 rlineto closepath end} bind def /W {clip} bind def /n {newpath} bind def /J {setlinecap} bind def /j {setlinejoin} bind def')
+ const matrix=values=>pdf?nums(values)+' cm':'['+nums(values)+'] concat'
+ ops.push('q 1 J 1 j',matrix([.75,0,0,-.75,0,+H]),'0 0 '+nums([p.w,p.h])+' re W n')
+ if(p.paper!=='none'&&!p.flat)ops.push(colorRGB(p.paper)+' rg 0 0 '+nums([p.w,p.h])+' re f')
+ ops.push(matrix([1,0,0,1,-p.x,-p.y]))
+ async function imageLayer(layer,item){
+  const c=await raster(layer),w=c.width,h=c.height
+  const {rgb,mask}=pixels(c,!!item)
+  c.width=c.height=0
+  ops.push('q',matrix([layer.w,0,0,layer.h,layer.x,layer.y]))
+  if(pdf){
+   const attrs='/Type /XObject /Subtype /Image /Width '+w+' /Height '+h+' /BitsPerComponent 8 /ColorSpace /Device'
+   const sm=mask?' /SMask '+add(await pdfStream(mask,attrs+'Gray')):''
+   const name='/Im'+images.length
+   images.push(name+' '+add(await pdfStream(rgb,attrs+'RGB'+sm)))
+   ops.push('1 0 0 -1 0 1 cm '+name+' Do')
+  }else{
+   const mat='['+w+' 0 0 '+h+' 0 0]'
+   if(item){
+    const stride=Math.ceil(w/8),bits=new Uint8Array(stride*h)
+    for(let i=0;i<mask.length;i++)if(mask[i]>=128)bits[Math.floor(i/w)*stride+((i%w)>>3)]|=128>>(i%w%8)
+    ops.push(colorRGB(item.fill)+' rg',w+' '+h+' true '+mat+' currentfile /ASCIIHexDecode filter imagemask',psHex(bits))
+   }else ops.push(w+' '+h+' 8 '+mat+' currentfile /ASCIIHexDecode filter false 3 colorimage',psHex(rgb))
+  }
+  ops.push('Q')
+ }
+ if(p.flat)await imageLayer(p)
+ else for(const o of p.items){
+  if(o.o===0||o.fill==='none'&&!o.sw)continue
+  if(requiresImage(o)){
+   const box=frameFor([o]),pad=o.sw+Math.max(3,o.type==='text'?o.h*.45:0)
+   const x=Math.max(p.x,box.x-box.w/2-pad),y=Math.max(p.y,box.y-box.h/2-pad)
+   const w=Math.min(p.x+p.w,box.x+box.w/2+pad)-x,h=Math.min(p.y+p.h,box.y+box.h/2+pad)-y
+   if(w>0&&h>0)await imageLayer({...p,items:[o],paper:'none',x,y,w,h,width:Math.ceil(w*p.dpi/96),height:Math.ceil(h*p.dpi/96)},o)
+   continue
+  }
+  const d=printPath(o)
+  ops.push('q',matrix([...vector(o,1,0),...vector(o,0,1),...world(o,0,0)]))
+  if(isGradient(o.fill)){
+   const shading=shade(o),name='/G'+shades.length
+   if(pdf)shades.push(name+' '+add(shading))
+   ops.push('q '+d+' W n',pdf?name+' sh':shading+' shfill','Q')
+  }else if(o.fill!=='none')ops.push(colorRGB(o.fill)+' rg '+d+' f')
+  if(o.sw&&o.stroke!=='none')ops.push(colorRGB(o.stroke)+' RG '+dec(o.sw)+' w '+d+' S')
+  ops.push('Q')
+ }
+ ops.push('Q')
+ if(!pdf)return new Blob([...ops.flatMap(v=>[v,'\n']),'end\nshowpage\n%%EOF\n'],{type:'application/postscript'})
+ objects[2]='<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+W+' '+H+'] /Resources << /XObject << '+images.join(' ')+' >> /Shading << '+shades.join(' ')+' >> >> /Contents 4 0 R >>'
+ objects[3]=await pdfStream(ops.join('\n'))
+ return finishPDF(objects)
+}
+async function outputFile(options){
+ const p=exportSpec(options)
+ p.items=clone(p.items)
+ let blob
+ if(p.fmt==='svg')blob=new Blob([exportSVG(p)],{type:'image/svg+xml'})
+ else if(p.print)blob=await printFile(p)
+ else{
+  const c=await raster(p)
+  try{
+   if(p.fmt==='ico')blob=await iconFile(c)
+   else if(p.fmt==='tiff')blob=tiffFile(c,p.dpi)
+   else{
+    blob=await encodeCanvas(c,p.fmt==='jpg'?'image/jpeg':'image/'+p.fmt,p.quality/100)
+    if(p.fmt!=='webp')blob=await density(blob,p.dpi)
+   }
+  }finally{c.width=c.height=0}
+ }
+ const name=p.name.trim().replace(/[\\/:*?"<>|]/g,'-').replace(/\.(svg|pdf|eps|png|jpe?g|webp|ico|tiff?)$/i,'')||'Виктор'
+ return new File([blob],name+'.'+p.fmt,{type:blob.type})
+}
+function saveFile(file){
+ const url=URL.createObjectURL(file),a=document.createElement('a')
+ a.href=url;a.download=file.name;document.body.append(a);a.click();a.remove()
+ setTimeout(()=>URL.revokeObjectURL(url),120000)
+}
+async function download(fmt){
+ saveFile(await outputFile({fmt,name:doc.title,bg:'original',dpi:96,print:300,quality:96,units:unit(),icon:256}))
+}
+async function sendExport(share){
+ const root=$('output'),info=$('outInfo')
+ if(!root||root.inert)return
+ if(root.querySelector('[aria-invalid=true]')){info.textContent='Укажи целый размер от 1 до 16 384 px';return}
+ const options={...ex}
+ root.inert=true
+ info.textContent='Готовлю файл…'
+ try{
+  const file=readyFile||await outputFile(options)
+  if(!root.isConnected)return
+  readyFile=file
+  const {fmt,print,quality,icon,render}=options
+  try{localStorage.setItem('viktor.export',JSON.stringify({fmt,print,quality,icon,render,dpi:[48,96,150,192,288,300,384,600].includes(options.dpi)?options.dpi:96}))}catch{}
+  info.textContent=file.name+' · '+(file.size>1048576?rd(file.size/1048576)+' МБ':Math.ceil(file.size/1024)+' КБ')
+  if(!share)return saveFile(file)
+  if(!navigator.canShare?.({files:[file]})){info.textContent='Для этого формата используй «Скачать»';return}
+  await navigator.share({files:[file]})
+ }catch(err){
+  if(err.name==='NotAllowedError'&&readyFile)info.textContent='Файл готов. Нажми «Поделиться» ещё раз.'
+  else if(err.name!=='AbortError')info.textContent=err.message||'Ошибка экспорта. Уменьши размер или выбери SVG.'
+ }finally{root.inert=false}
 }
 function finishPath(closed){
  if(!draft||draft.ptsRaw.length<(closed?3:2))return toast(closed?'Нужно минимум три точки':'Поставь ещё одну точку')
@@ -945,8 +1265,13 @@ function run(action){
  case 'zoom':return openPanel('zoom','Масштаб',row(btn('scale:0.75','−')+btn('fit','Вписать','fit')+btn('scale:1.5','+'),'wrap'))
  case 'scale':zoom=clamp(zoom*i,.15,32);pan=pan.map(p=>p*i);return closePanel()
  case 'fit':fit();return closePanel()
- case 'export':return openPanel('export','Экспорт · '+sizeText(doc),row(['svg','png','jpg'].map(f=>btn('save:'+f,f.toUpperCase(),'export',f==='svg'?'primary':'')).join(''),'wrap')+'<small>PNG и JPEG · '+Math.round(doc.w)+' × '+Math.round(doc.h)+' px. SVG · '+sizeText(doc)+'. </small>')
- case 'save':download(k).catch(()=>toast('Ошибка экспорта. Попробуй SVG'));return closePanel()
+ case 'export':return beginExport()
+ case 'format':
+  ex.fmt=k
+  if(k==='ico')ex.bg='none'
+  if(['jpg','eps','tiff'].includes(k)&&ex.bg==='none')ex.bg='original'
+  return exportPanel()
+ case 'save':case 'shareFile':return sendExport(a==='shareFile')
  case 'layers':return layers()
  case 'pick':selectIds([doc.items[i].id]);tool='select';if(doc.items[i].hidden)change(()=>doc.items[i].hidden=false);return closePanel()
  case 'hide':case 'up':case 'down':{
