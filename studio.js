@@ -653,7 +653,7 @@ function openPanel(m,title,body,ok=false){
  sheet.innerHTML=row(ico('back','Закрыть','close')+'<h3>'+esc(title)+'</h3>'+(ok?ico('apply','Готово','ok','primary'):''))+body
  sheet.scrollTop=0;refresh()
 }
-function closePanel(){gradPointer=null;mode='';snapshot=null;sheet.innerHTML='';refresh()}
+function closePanel(){readyFile=null;gradPointer=null;mode='';snapshot=null;sheet.innerHTML='';refresh()}
 function propertyValue(o,k){
  return ['w','h'].includes(k)?display(o[k])+' '+unitText(unit()):['stroke','fill'].includes(k)?chip(o[k]):k==='r'?new Set(o.r).size>1?'Разные':o.r[0]:o[k]+(k==='a'?'°':k==='o'?'%':'')
 }
@@ -683,7 +683,7 @@ async function checkRelease(){
  }catch{}
 }
 function projects(){
- openPanel('projects','Проекты · 0.15',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.16',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
  checkRelease()
 }
 function canvasPanel(fresh){
@@ -872,6 +872,7 @@ function finishPanel(ok){
 const formatNames={svg:'SVG',pdf:'PDF',eps:'EPS',png:'PNG',jpg:'JPEG',webp:'WebP',tiff:'TIFF',ico:'ICO'}
 const webpOK=document.createElement('canvas').toDataURL('image/webp').startsWith('data:image/webp')
 if(!webpOK)delete formatNames.webp
+const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1
 let ex,readyFile
 function beginExport(){
  ex={fmt:'svg',name:doc.title,bg:'original',area:'page',dpi:96,print:300,quality:92,icon:256,units:unit(),render:'auto'}
@@ -928,8 +929,8 @@ function exportPanel(){
  const note=o.print?mm+' · RGB · '+(o.flat?'Растр '+o.width+' × '+o.height+' px'+(ex.render==='auto'?' для сохранения эффектов EPS':''):'Вектор. Текст и сложные эффекты — растр.'):
   f==='svg'?mm+' · Вектор, текст остаётся текстом':f==='ico'?'PNG внутри ICO · пропорции сохранены':f==='png'||f==='tiff'?'Без потерь · RGB':f==='webp'?'DPI задаёт размер в пикселях.':'RGB'
  const tabs=Object.entries(formatNames).map(([k,t])=>btn('format:'+k,t,'',k===f?'active':'')).join('')
- openPanel('export','Экспорт','<div id="output"><div class="outFormats">'+tabs+'</div><div class="outFields"><label>Имя<input id="outName" maxlength="100" value="'+esc(ex.name)+'"></label>'+fields+'</div><small id="outInfo">'+note+'</small><div class="outActions">'+btn('save','Скачать '+formatNames[f],'export','primary')+(navigator.canShare?btn('shareFile','Поделиться'):'')+'</div></div>')
- const reset=()=>{readyFile=null;ex.name=$('outName').value;$('outInfo').textContent=note}
+ openPanel('export','Экспорт','<div id="output"><div class="outFormats">'+tabs+'</div><div class="outFields"><label>Имя<input id="outName" maxlength="100" value="'+esc(ex.name)+'"></label>'+fields+'</div><small id="outInfo">'+note+'</small><div class="outActions">'+btn('save',(appleMobile?'Сохранить ':'Скачать ')+formatNames[f],'export','primary')+(!appleMobile&&navigator.canShare?btn('shareFile','Поделиться'):'')+'</div></div>')
+ const reset=()=>{$('outBackup')?.remove();readyFile=null;ex.name=$('outName').value;$('outInfo').textContent=note}
  $('outName').oninput=reset
  sheet.querySelectorAll('[data-opt]').forEach(el=>el.onchange=()=>{
   const k=el.dataset.opt
@@ -1178,7 +1179,35 @@ function saveFile(file){
  a.href=url;a.download=file.name;document.body.append(a);a.click();a.remove()
  setTimeout(()=>URL.revokeObjectURL(url),120000)
 }
+// An embedded iOS browser may hand a blob: URL to a separate Safari view.
+// Keep the File in this document and offer a user-initiated fallback.
+async function backupExport(root,file,message){
+ const info=$('outInfo')
+ if(!root.isConnected)return
+ info.textContent=message
+ if($('outBackup'))return
+ const url=await new Promise((resolve,reject)=>{
+  const reader=new FileReader()
+  reader.onload=()=>resolve(reader.result)
+  reader.onerror=()=>reject(Error('Не удалось подготовить файл. Уменьши размер.'))
+  reader.readAsDataURL(file)
+ })
+ if(!root.isConnected)return
+ const box=document.createElement('div'),link=document.createElement('a')
+ box.id='outBackup'
+ link.href=url;link.download=file.name;link.textContent='Скачать файл'
+ if(['image/jpeg','image/webp','image/png'].includes(file.type)){
+  const img=new Image()
+  img.src=url;img.alt=file.name
+  box.append(img)
+  info.textContent+=' Можно зажать картинку для сохранения.'
+ }
+ box.append(link)
+ info.after(box)
+ link.scrollIntoView({block:'nearest'})
+}
 async function download(fmt){
+ if(appleMobile){beginExport();ex.fmt=fmt;exportPanel();return sendExport(true)}
  saveFile(await outputFile({fmt,name:doc.title,bg:'original',dpi:96,print:300,quality:96,units:unit(),icon:256}))
 }
 async function sendExport(share){
@@ -1195,12 +1224,24 @@ async function sendExport(share){
   const {fmt,print,quality,icon,render}=options
   try{localStorage.setItem('viktor.export',JSON.stringify({fmt,print,quality,icon,render,dpi:[48,96,150,192,288,300,384,600].includes(options.dpi)?options.dpi:96}))}catch{}
   info.textContent=file.name+' · '+(file.size>1048576?rd(file.size/1048576)+' МБ':Math.ceil(file.size/1024)+' КБ')
-  if(!share)return saveFile(file)
-  if(!navigator.canShare?.({files:[file]})){info.textContent='Для этого формата используй «Скачать»';return}
-  await navigator.share({files:[file]})
+  if(!share&&!appleMobile)return saveFile(file)
+  const data={files:[file]}
+  try{
+   if(navigator.share&&(!navigator.canShare||navigator.canShare(data))){
+    await navigator.share(data)
+    return
+   }
+  }catch(err){
+   if(err.name==='AbortError')return
+   if(err.name==='NotAllowedError'&&navigator.userActivation?.isActive===false){
+    info.textContent='Файл готов. Нажми «'+(appleMobile?'Сохранить':'Поделиться')+'» ещё раз.'
+    if(!appleMobile)return
+   }
+  }
+  if(appleMobile)await backupExport(root,file,info.textContent.startsWith('Файл готов')?info.textContent:'Системное меню недоступно.')
+  else info.textContent='Для этого формата используй «Скачать»'
  }catch(err){
-  if(err.name==='NotAllowedError'&&readyFile)info.textContent='Файл готов. Нажми «Поделиться» ещё раз.'
-  else if(err.name!=='AbortError')info.textContent=err.message||'Ошибка экспорта. Уменьши размер или выбери SVG.'
+  info.textContent=err.message||'Ошибка экспорта. Уменьши размер или выбери SVG.'
  }finally{root.inert=false}
 }
 function finishPath(closed){
