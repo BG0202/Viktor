@@ -73,6 +73,10 @@ input[type=color]{padding:4px;width:60px}
 .list{overflow:auto;max-height:31dvh}
 .list button{overflow:hidden;text-overflow:ellipsis;justify-content:flex-start}
 .list .row>button.grow{flex:1;overflow:hidden}
+#boardList [data-board-row]{-webkit-touch-callout:none;touch-action:pan-y}
+#boardList button[data-act^="focus:"]{touch-action:pan-y;-webkit-touch-callout:none}
+#boardList.board-multi button:not([data-act^="focus:"]){display:none}
+#boardList.board-multi button[aria-pressed="true"]::before{content:"✓";flex:none}
 .list span{overflow:hidden;text-overflow:ellipsis}
 [hidden]{display:none!important}
 @media(min-width:760px){#app{--bar-pad:10px}header{padding-inline:22px;gap:8px}#status{inset:18px 22px auto}footer{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);width:560px;border-radius:23px;box-shadow:var(--shadow);padding:3px 8px}#sheet{max-height:43dvh}main{padding-bottom:150px}#toast{bottom:155px}}
@@ -262,7 +266,7 @@ main{background:radial-gradient(#41414c .95px,transparent 1px) center/18px 18px,
 window.finishStartup=()=>{const el=document.getElementById('startup');if(!el)return;requestAnimationFrame(()=>requestAnimationFrame(()=>{el.classList.add('done');setTimeout(()=>el.remove(),300)}))};
 window.addEventListener('error',e=>{if(e.target?.id==='studioScript'){const el=document.getElementById('startup');if(el)el.querySelector('span').textContent='Не удалось загрузить Виктор. Обновите страницу.'}},true);
 </script>
-<script id="studioScript" src="studio.js?v=27"></script>
+<script id="studioScript" src="studio.js?v=28"></script>
 <dialog id="accountDialog"><h2>Профиль</h2><p id="accountName">Проверяем аккаунт…</p><a id="accountLogin" href="/auth/vk/login" hidden>Войти через VK ID</a><button id="accountLogout" class="danger" hidden>Выйти</button><button id="accountClose">Закрыть</button></dialog>
 <script>
 (()=>{const b=document.getElementById('accountButton'),d=document.getElementById('accountDialog'),n=document.getElementById('accountName'),l=document.getElementById('accountLogin'),o=document.getElementById('accountLogout'),icon=b.innerHTML;
