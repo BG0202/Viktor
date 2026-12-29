@@ -159,7 +159,7 @@ function overlay(){
  if(mode==='gradient')return gradientLine()
  if((mode&&mode!=='layers')||draft)return ''
  const g=gesture
- if(g?.kind==='box'&&g.box){
+ if((g?.kind==='box'||g?.kind==='drawBoard')&&g.box){
   const [x,y,w,h]=g.box
   return chosen().map(outline).join('')+'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" stroke="#6146ec" stroke-width="1.6" stroke-dasharray="6 3" fill="#6146ec" fill-opacity=".12" pointer-events="none"/>'
  }
@@ -520,8 +520,7 @@ function workspace(browsing){
   const b=doc.boards.find(t=>t.id===focusId)
   if(b)return b
  }
- const last=doc.boards.at(-1)
- let x=0,y=0,r=last.x+last.w,b=Math.max(...doc.boards.map(t=>t.h))
+ let x=Math.min(...doc.boards.map(t=>t.x)),y=Math.min(...doc.boards.map(t=>t.y)),r=Math.max(...doc.boards.map(t=>t.x+t.w)),b=Math.max(...doc.boards.map(t=>t.y+t.h))
  if(browsing){
   const outside=doc.items.filter(t=>!t.hidden&&!t.board)
   if(outside.length){
@@ -610,7 +609,7 @@ function removeBoard(id){
  change(()=>{
   doc.boards=doc.boards.filter(t=>t.id!==id)
   for(const o of doc.items)if(o.board===id)o.board=null
-  doc.active=board().id;arrange();selectIds();fit()
+  doc.active=board().id;selectIds();fit()
  })
  closePanel()
 }
@@ -820,7 +819,8 @@ function refresh(){
  if(mode==='layers')for(const b of sheet.querySelectorAll('[data-act^="pick:"]'))b.classList.toggle('active',selectionIds.has(doc.items[Number(b.dataset.act.split(':')[1])]?.id))
  nav.innerHTML=['select','frame','pencil','pen','shapes','text','hand'].map(k=>btn('tool:'+k,names[k],k,(k===tool||k==='shapes'&&['rect','ellipse','star','line','triangle'].includes(tool))?'active':'')).join('')
  if(!mode){
- if(tool==='frame')ctx.innerHTML='<span>Обведи объекты по диагонали</span>'+btn('all','Все')
+ if(tool==='drawBoard')ctx.innerHTML='<span>Нарисуй холст</span>'+btn('boardParams','Размеры','props')+ico('tool:select','Отмена','close')
+ else if(tool==='frame')ctx.innerHTML='<span>Обведи объекты по диагонали</span>'+btn('all','Все')
  else if(tool==='select'&&selectionIds.size>1)ctx.innerHTML='<strong>×'+selectionIds.size+'</strong>'+chipBtn('fill',chosen().every(t=>JSON.stringify(t.fill)===JSON.stringify(o.fill))?o.fill:'mixed')+btn('field:o',chosen().every(t=>t.o===o.o)?o.o+'%':'— %','','','Непрозрачность')+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+ico('clear','Снять выделение','close')
  else if(tool==='select'&&o)ctx.innerHTML=btn('props','Свойства','props','active')+(o.type==='image'?'':chipBtn('fill',o.fill))+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+(o.type==='text'?ico('editText','Изменить текст','text'):o.pts?ico('nodes','Править узлы'):o.type==='rect'?btn('field:r','◜ '+rd(o.r[0]),'','','Скругление'):btn('field:a',o.a+'°'))
  else if(tool==='select')ctx.innerHTML=btn('addBoard','Холст','plus','active')+btn('boards',String(doc.boards.length),'layers','','Холсты')+btn('canvas',sizeText(board()),'props','grow')+ico('importImages','Импорт изображения','image')
@@ -1309,10 +1309,10 @@ function finishPanel(ok){
  if(creating===true)return switchDoc({...empty(title,w,h),unit:canvasUnit})
  change(()=>{
   if(creating){
-   const b={id:uid(),title,x:0,y:0,w,h,bg:'#ffffff',unit:canvasUnit}
+   const b={id:uid(),title,x:Math.max(...doc.boards.map(t=>t.x+t.w))+80,y:0,w,h,bg:'#ffffff',unit:canvasUnit}
    doc.boards.push(b);doc.active=b.id
   }else Object.assign(board(),{w,h,title,unit:canvasUnit})
-  arrange();selectIds();fit()
+  selectIds();fit()
  })
  }
  if(ok&&mode==='text'){
@@ -1766,7 +1766,8 @@ function run(action){
  case 'new':return canvasPanel(true)
  case 'canvas':return canvasPanel(false)
  case 'rename':return openPanel('rename','Имя проекта','<input id="projectTitle" aria-label="Имя проекта" maxlength="70" value="'+esc(doc.title)+'">',true)
- case 'addBoard':return canvasPanel('board')
+ case 'addBoard':tool='drawBoard';selectIds();return closePanel()
+ case 'boardParams':tool='select';return canvasPanel('board')
  case 'boards':return boardsPanel()
  case 'overview':fit();focusId=workspace(true);selectIds();return closePanel()
  case 'focus':return focusBoard(k)
@@ -2012,6 +2013,7 @@ stage.onpointerdown=e=>{
  if(tool==='select'&&e.target.dataset.board){g.kind='label';g.board=e.target.dataset.board;return}
  if(!h&&owner&&!hit&&tool==='select')doc.active=owner
  if(owner&&tool!=='select'&&tool!=='frame'&&tool!=='nodes'&&!draft)doc.active=owner
+ if(tool==='drawBoard'){g.kind='drawBoard';return}
  if(tool==='frame'){g.kind='box';g.hit=hit;return}
  if(tool==='select'||tool==='nodes'){
  if(h&&obj()){
@@ -2059,6 +2061,7 @@ function moveGesture(p){
   if(dest)doc.active=dest
  }
  if(g.kind==='pan'){pan=p.map((v,i)=>g.at[i]+v-g.p[i])}
+ else if(g.kind==='drawBoard')g.box=[Math.min(g.p[0],p[0]),Math.min(g.p[1],p[1]),Math.abs(p[0]-g.p[0]),Math.abs(p[1]-g.p[1])]
  else if(g.kind==='box')marquee(g,p)
  else if(g.kind==='move'&&g.targets.length>1){
   for(const [t,old] of g.targets){t.x=rd(old.x+x-sx);t.y=rd(old.y+y-sy)}
@@ -2099,6 +2102,13 @@ stage.onpointerup=e=>{
  if(g.kind==='pinch'&&fingers.size)return
  if(g.kind!=='pinch')moveGesture(position(e))
  gesture=null;guide=[]
+ if(g.kind==='drawBoard'){
+  if(!g.moved)return refresh()
+  const [x,y]=toDoc(position(e)),[sx,sy]=g.start,w=Math.round(Math.abs(x-sx)),h=Math.round(Math.abs(y-sy))
+  if(w<16||h<16||w>4096||h>4096){toast('Размер холста от 16 до 4096 px');return refresh()}
+  const b={id:uid(),title:'Холст '+(doc.boards.length+1),x:Math.min(x,sx),y:Math.min(y,sy),w,h,bg:'#ffffff',unit:'px'}
+  tool='select';return change(()=>{doc.boards.push(b);doc.active=b.id;selectIds();fit();focusId=b.id})
+ }
  if(g.kind==='label'){if(mode==='layers'){doc.active=g.board;selectIds();return refresh()}return focusBoard(g.board)}
  if(g.measure&&!g.moved)return openSize()
  if(g.kind==='box'||g.kind==='move'){
