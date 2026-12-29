@@ -868,29 +868,36 @@ function layerDrag(list){
   const r=target.closest('.layer-row')
   if(!r||!target.closest('[data-act^="pick:"]'))return
   d={r,y,last:y,active:false,original:rows(),owner:item(r).board}
-  d.timer=setTimeout(()=>{if(!d)return;d.active=true;d.r.style.opacity='.55';d.r.style.outline='2px solid #6146ec';d.r.style.borderRadius='14px';frame=requestAnimationFrame(tick)},320)
+  d.timer=setTimeout(()=>{if(!d)return;d.active=true;const box=d.r.getBoundingClientRect();d.offset=d.y-box.top;d.ghost=d.r.cloneNode(true);d.ghost.removeAttribute('id');Object.assign(d.ghost.style,{position:'fixed',left:box.left+'px',top:'0',width:box.width+'px',height:box.height+'px',margin:'0',zIndex:'2147483647',pointerEvents:'none',background:getComputedStyle(sheet).backgroundColor,borderRadius:'14px',boxShadow:'0 6px 24px #0003',outline:'2px solid #6146ec',willChange:'transform'});document.body.append(d.ghost);d.r.style.opacity='0';frame=requestAnimationFrame(tick)},320)
  }
  function move(y){
   if(!d)return
   d.last=y
   if(!d.active){if(Math.abs(y-d.y)>8)finish(false);return}
+  d.ghost.style.transform='translate3d(0,'+(y-d.offset)+'px,0)';
+  const center=y-d.offset+d.r.offsetHeight/2;
   const candidates=rows().filter(r=>r!==d.r&&item(r).board===d.owner)
-  const target=candidates.find(r=>y<r.getBoundingClientRect().top+r.offsetHeight/2)
+  const target=candidates.find(r=>center<r.getBoundingClientRect().top+r.offsetHeight/2-(new DOMMatrix(getComputedStyle(r).transform==='none'?undefined:getComputedStyle(r).transform).m42))
   const before=rows(),positions=new Map(before.map(r=>[r,r.offsetTop]))
-  if(target)list.insertBefore(d.r,target)
-  else if(candidates.length)candidates.at(-1).after(d.r)
+  if(target){if(d.r.nextElementSibling!==target)list.insertBefore(d.r,target)}
+  else if(candidates.length&&candidates.at(-1).nextElementSibling!==d.r)candidates.at(-1).after(d.r)
   for(const r of rows())if(r!==d.r&&positions.get(r)!==r.offsetTop)r.animate([{transform:'translateY('+(positions.get(r)-r.offsetTop)+'px)'},{transform:'translateY(0)'}],{duration:140})
  }
  function tick(){
   if(!d?.active)return
-  const b=list.getBoundingClientRect(),v=d.last<b.top+32?-8:d.last>b.bottom-32?8:0
-  if(v){list.scrollTop+=v;move(d.last)}
+  if(!list.isConnected){finish(false);return}
+  const b=list.getBoundingClientRect(),edge=56,clamp01=x=>Math.max(0,Math.min(1,x)),v=12*(clamp01((d.last-b.bottom+edge)/edge)**2-clamp01((b.top+edge-d.last)/edge)**2)
+  d.speed=(d.speed||0)*.75+v*.25;
+  if(Math.abs(d.speed)>.05)list.scrollTop+=d.speed;
+  move(d.last)
   frame=requestAnimationFrame(tick)
  }
  function finish(save){
   if(!d)return
   const g=d;d=null;clearTimeout(g.timer);cancelAnimationFrame(frame)
   if(!g.active)return
+  g.ghost?.remove();
+  if(!list.isConnected)return
   const sc=list.scrollTop,ordered=rows().filter(r=>item(r).board===g.owner).map(item).reverse()
   if(save&&rows().some((r,i)=>r!==g.original[i]))change(()=>{let n=0;doc.items=doc.items.map(o=>o.board===g.owner?ordered[n++]:o)})
   layers();sheet.querySelector('.list').scrollTop=sc
@@ -899,11 +906,11 @@ function layerDrag(list){
  }
  list.addEventListener('contextmenu',e=>{if(d)e.preventDefault()})
  list.addEventListener('touchstart',e=>{if(e.touches.length===1)start(e.target,e.touches[0].clientY);else finish(false)},{passive:true})
- list.addEventListener('touchmove',e=>{if(d?.active)e.preventDefault();if(e.touches.length===1)move(e.touches[0].clientY);else finish(false)},{passive:false})
+ list.addEventListener('touchmove',e=>{if(d?.active)e.preventDefault();if(e.touches.length===1){if(d?.active)d.last=e.touches[0].clientY;else move(e.touches[0].clientY)}else finish(false)},{passive:false})
  list.addEventListener('touchend',e=>{if(d?.active)e.preventDefault();finish(true)},{passive:false})
  list.addEventListener('touchcancel',()=>finish(false))
  list.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button===0)start(e.target,e.clientY)})
- list.addEventListener('pointermove',e=>{if(e.pointerType==='mouse')move(e.clientY)})
+ list.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'){if(d?.active)d.last=e.clientY;else move(e.clientY)}})
  list.addEventListener('pointerup',e=>{if(e.pointerType==='mouse')finish(true)})
  list.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')finish(false)})
 }
