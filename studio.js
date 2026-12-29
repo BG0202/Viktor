@@ -1977,7 +1977,17 @@ function rollback(){
  else if(tool!=='pen')draft=null
  gesture=null;guide=[]
 }
+stage.addEventListener('auxclick',e=>{if(e.button===1)e.preventDefault()})
 stage.onpointerdown=e=>{
+ if(e.pointerType==='mouse'&&e.button===1){
+  e.preventDefault()
+  if(mode==='projects'||mode==='gradient'||gesture)return
+  const p=position(e)
+  stage.setPointerCapture(e.pointerId);fingers.set(e.pointerId,p)
+  gesture={kind:'pan',p,start:toDoc(p),at:pan.slice(),moved:false,beforeIds:[...selectionIds],slop:0}
+  stage.style.cursor='grabbing'
+  return
+ }
  if(mode==='projects')return
  if(mode==='gradient')return gradientStart(e)
  if(mode&&mode!=='layers'){
@@ -2079,6 +2089,7 @@ function moveGesture(p){
 let moveFrame=0,latestMove=null
 stage.onpointermove=e=>{if(gradPointer)return gradientMove(e);if(fingers.has(e.pointerId)){let p=position(e);fingers.set(e.pointerId,p);latestMove=p;if(!moveFrame)moveFrame=requestAnimationFrame(()=>{moveFrame=0;if(gesture&&latestMove)moveGesture(latestMove)})}}
 stage.onpointerup=e=>{
+ stage.style.cursor=''
  if(moveFrame){cancelAnimationFrame(moveFrame);moveFrame=0}
  if(gradPointer)return gradientEnd(e)
  if(!fingers.has(e.pointerId))return
@@ -2120,7 +2131,7 @@ stage.onpointerup=e=>{
  }
  draft=null;tool='select';selectIds([o.id]);change(()=>put(o,under(...g.start)))
 }
-stage.onpointercancel=stage.onlostpointercapture=e=>{if(gradPointer)return gradientEnd(e,true);if(fingers.has(e.pointerId)){fingers.clear();rollback();refresh()}}
+stage.onpointercancel=stage.onlostpointercapture=e=>{stage.style.cursor='';if(gradPointer)return gradientEnd(e,true);if(fingers.has(e.pointerId)){fingers.clear();rollback();refresh()}}
 // A tap opens dimensions. Dragging over the label still draws a marquee.
 $('measure').onpointerdown=stage.onpointerdown
 $('measure').onpointermove=stage.onpointermove
