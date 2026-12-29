@@ -160,22 +160,20 @@ function marquee(g,p){
  selectIds(x>r||y>b?[]:g.geometry.filter(s=>touches(s,x,y,r,b)).map(s=>s.o.id))
  $('context').innerHTML='<strong>Выбрано · '+selectionIds.size+'</strong>'
 }
-function transformMany(g,x,y){
+function rotateMany(g,x,y){
  const q=g.o,angleDelta=angle([x,y],q)-angle(g.start,q)
- let factor=1,center=[q.x,q.y]
- if(g.kind!=='rotate'){
-  center=corners(q)[(+g.kind+2)%4]
-  factor=clamp(distance([x,y],center)/Math.max(.001,distance(g.start,center)),.01,100)
- }
  for(const [o,old] of g.targets){
-  const [dx,dy]=rotate([old.x-center[0],old.y-center[1]],g.kind==='rotate'?angleDelta:0)
-  o.x=rd(center[0]+dx*factor);o.y=rd(center[1]+dy*factor)
-  if(g.kind==='rotate')o.a=rd(old.a+angleDelta)
-  else{
-   o.w=Math.max(.01,rd(old.w*factor));o.h=Math.max(.01,rd(old.h*factor))
-   o.sw=rd(old.sw*factor);o.r=old.r.map(r=>rd(r*factor))
-  }
+  const [dx,dy]=rotate([old.x-q.x,old.y-q.y],angleDelta)
+  o.x=rd(q.x+dx);o.y=rd(q.y+dy);o.a=rd(old.a+angleDelta)
  }
+}
+function resizeCorner(g,x,y){
+ const pts=corners(g.o),i=Number(g.kind),anchor=pts[(i+2)%4]
+ const dx=pts[i][0]-anchor[0],dy=pts[i][1]-anchor[1]
+ // Project finger travel onto the original diagonal, including off-centre grabs.
+ const factor=1+((x-g.start[0])*dx+(y-g.start[1])*dy)/(dx*dx+dy*dy)
+ const minScale=Math.min(1,.01/Math.min(g.o.w,g.o.h))
+ scaleSet(g.targets||[[obj(),g.o]],anchor,clamp(factor,minScale,100))
 }
 
 const obj=()=>doc.items.find(o=>o.id===selected)
@@ -201,8 +199,28 @@ function switchDoc(d){
 }
 function fit(){zoom=1;pan=[0,0]}
 const rotate=([x,y],a)=>{let t=a*Math.PI/180;return [x*Math.cos(t)-y*Math.sin(t),x*Math.sin(t)+y*Math.cos(t)]}
-function world(o,x,y){const [u,v]=rotate([x-o.w/2,y-o.h/2],o.a);return [o.x+u,o.y+v]}
-function local(o,x,y){let [u,v]=rotate([x-o.x,y-o.y],-o.a);return [u+o.w/2,v+o.h/2]}
+// A one-axis group stretch can make a rotated member's axes non-perpendicular.
+function vector(o,x,y){
+ if(o.tilt){
+  const [u,v]=rotate([0,y],o.tilt)
+  x+=u;y=v
+ }
+ return rotate([x,y],o.a)
+}
+function world(o,x,y){const [u,v]=vector(o,x-o.w/2,y-o.h/2);return [o.x+u,o.y+v]}
+function local(o,x,y){
+ let [u,v]=rotate([x-o.x,y-o.y],-o.a)
+ if(o.tilt){
+  const [a,b]=rotate([0,1],o.tilt)
+  v/=b;u-=v*a
+ }
+ return [u+o.w/2,v+o.h/2]
+}
+function axisMatrix(o){
+ if(!o.tilt)return ''
+ const [u,v]=rotate([0,1],o.tilt)
+ return 'matrix(1 0 '+u+' '+v+' 0 0) '
+}
 function path(points,closed,smooth){
  const p=points.map(a=>a.map(rd)),at=i=>p[clamp(i,0,p.length-1)]
  let d='M'+p[0].slice(0,2).join(' ')
@@ -238,7 +256,7 @@ function shape(o,live){
  body='<path d="'+d+'"/>'
  }
  let hit=live&&o.pts&&!o.closed?body.replace('/>',' stroke="transparent" stroke-width="'+Math.max(o.sw,20/scale)+'" fill="none"/>'):''
- return (isGradient(o.fill)?paintServer(o):'')+'<g '+(live?'data-id="'+o.id+'" ':'')+'transform="translate('+o.x+' '+o.y+') rotate('+o.a+') translate('+(-w/2)+' '+(-h/2)+')" opacity="'+o.o/100+'" fill="'+(isGradient(o.fill)?'url(#paint-'+o.id+')':o.fill)+'" stroke="'+(o.sw?o.stroke:'none')+'" stroke-width="'+o.sw+'" stroke-linecap="round" stroke-linejoin="round">'+hit+body+'</g>'
+ return (isGradient(o.fill)?paintServer(o):'')+'<g '+(live?'data-id="'+o.id+'" ':'')+'transform="translate('+o.x+' '+o.y+') rotate('+o.a+') '+axisMatrix(o)+'translate('+(-w/2)+' '+(-h/2)+')" opacity="'+o.o/100+'" fill="'+(isGradient(o.fill)?'url(#paint-'+o.id+')':o.fill)+'" stroke="'+(o.sw?o.stroke:'none')+'" stroke-width="'+o.sw+'" stroke-linecap="round" stroke-linejoin="round">'+hit+body+'</g>'
 }
 // Geometry is relative to the object. Each object owns its SVG paint server.
 const warmFill={legacy:true,kind:'linear',a:[0,0],b:[1,.95],stops:[
@@ -450,7 +468,7 @@ function edges(o,pt){
  const {w,h}=o
  const mid=(k,x,y,horizontal)=>{
   const [u,v]=pt(x,y)
-  return '<g transform="translate('+u+' '+v+') rotate('+(o.a+(horizontal?0:90))+')"><rect x="-8" y="-3.5" rx="3.5" width="16" height="7" stroke="#6146ec" stroke-width="1.6" fill="white"/><rect x="-16" y="-13" width="32" height="26" fill="transparent" data-h="'+k+'"/></g>'
+  return '<g transform="translate('+u+' '+v+') rotate('+(o.a+(horizontal?0:90+(o.tilt||0)))+')"><rect x="-8" y="-3.5" rx="3.5" width="16" height="7" stroke="#6146ec" stroke-width="1.6" fill="white"/><rect x="-16" y="-13" width="32" height="26" fill="transparent" data-h="'+k+'"/></g>'
  }
  return (w*scale>=54?mid('top',w/2,0,true)+mid('bottom',w/2,h,true):'')+
  (h*scale>=54?mid('left',0,h/2,false)+mid('right',w,h/2,false):'')
@@ -458,16 +476,33 @@ function edges(o,pt){
 const edgeAxes={left:[-1,0],right:[1,0],top:[0,-1],bottom:[0,1]}
 function stretch(g,x,y){
  const q=g.o,[sx,sy]=edgeAxes[g.kind]
- const [dx,dy]=rotate([x-g.start[0],y-g.start[1]],-q.a)
+ const [u0,v0]=local(q,...g.start),[u1,v1]=local(q,x,y)
+ const dx=u1-u0,dy=v1-v0
  const w=Math.max(.01,q.w+sx*dx),h=Math.max(.01,q.h+sy*dy)
  if(g.targets){
   const center=world(q,(1-sx)*q.w/2,(1-sy)*q.h/2)
-  scaleSet(g.targets,center,sx?w/q.w:h/q.h)
+  stretchSet(g.targets,center,w/q.w,h/q.h)
  }else{
-  const [u,v]=rotate([sx*(w-q.w)/2,sy*(h-q.h)/2],q.a)
+  const [u,v]=vector(q,sx*(w-q.w)/2,sy*(h-q.h)/2)
   const o=obj()
   o.x=q.x+u;o.y=q.y+v
   resizeItem(o,w,h,q.r)
+ }
+}
+function stretchSet(targets,[cx,cy],fx,fy){
+ for(const [o,old] of targets){
+  o.x=cx+(old.x-cx)*fx;o.y=cy+(old.y-cy)*fy
+  if(!old.tilt&&old.a%180===0){
+   resizeItem(o,old.w*fx,old.h*fy,old.r)
+   continue
+  }
+  const [a,b]=vector(old,1,0),[c,d]=vector(old,0,1)
+  const ux=a*fx,uy=b*fy,vx=c*fx,vy=d*fy
+  const rad=180/Math.PI
+  o.a=old.a+Math.atan2(a*uy-b*ux,a*ux+b*uy)*rad
+  const tilt=Math.atan2(-(ux*vx+uy*vy),ux*vy-uy*vx)*rad
+  o.tilt=Math.abs(tilt)<1e-10?0:tilt
+  resizeItem(o,old.w*Math.hypot(ux,uy),old.h*Math.hypot(vx,vy),old.r)
  }
 }
 function resizeItem(o,w,h,r){
@@ -641,7 +676,7 @@ async function checkRelease(){
   if(!response.ok||!panel.isConnected)return
   const html=await response.text()
   const version=Number(html.match(/studio[.]js[?]v=([0-9]+)/)?.[1])
-  if(version>12&&panel.isConnected&&storageOK){
+  if(version>13&&panel.isConnected&&storageOK){
    const b=document.createElement('button')
    b.className='active';b.textContent='Обновить Виктор'
    b.onclick=()=>{url.searchParams.delete('check');url.searchParams.set('v',version);location.replace(url)}
@@ -650,7 +685,7 @@ async function checkRelease(){
  }catch{}
 }
 function projects(){
- openPanel('projects','Проекты · 0.12',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.13',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
  checkRelease()
 }
 function canvasPanel(fresh){
@@ -1149,19 +1184,14 @@ function moveGesture(p){
  else if(g.kind==='move'&&g.targets.length>1){
   for(const [t,old] of g.targets){t.x=rd(old.x+x-sx);t.y=rd(old.y+y-sy)}
  }else if(edgeAxes[g.kind])stretch(g,x,y)
- else if(g.kind!=='move'&&g.targets?.length>1)transformMany(g,x,y)
+ else if(/^[0-3]$/.test(g.kind))resizeCorner(g,x,y)
+ else if(g.kind==='rotate'&&g.targets)rotateMany(g,x,y)
  else if(g.kind==='move'){
  o.x=rd(q.x+x-sx);o.y=rd(q.y+y-sy);guide=[]
  if(Math.abs(o.x-doc.w/2)*scale<4){o.x=doc.w/2;guide.push('<path d="M'+o.x+' 0V'+doc.h+'" stroke="#fa3880" stroke-width="'+1/scale+'"/>')}
  if(Math.abs(o.y-doc.h/2)*scale<4){o.y=doc.h/2;guide.push('<path d="M0 '+o.y+'H'+doc.w+'" stroke="#fa3880" stroke-width="'+1/scale+'"/>')}
  }else if(g.kind==='rotate'){
  o.a=rd(q.a+angle([x,y],q)-angle([sx,sy],q));if(Math.abs(o.a/45-Math.round(o.a/45))<.055)o.a=Math.round(o.a/45)*45
- }else if(/^[0-3]$/.test(g.kind)){
- const [u,v]=[[1,1],[0,1],[0,0],[1,0]][+g.kind],anchor=world(q,u*q.w,v*q.h)
- const delta=rotate([x-anchor[0],y-anchor[1]],-q.a)
- o.w=rd(Math.max(1,delta[0]*(u?-1:1)));o.h=rd(Math.max(1,delta[1]*(v?-1:1)))
- const [dx,dy]=rotate([(0.5-u)*o.w,(0.5-v)*o.h],q.a)
- o.x=rd(anchor[0]+dx);o.y=rd(anchor[1]+dy);o.r=q.r.map(r=>Math.min(r,o.w/2,o.h/2))
  }else if(g.kind.startsWith('n')||g.kind==='in'||g.kind==='out'){
  const [u,v]=local(o,x,y),pt=o.pts[node]
  if(g.kind.startsWith('n')){pt[0]=u/o.w;pt[1]=v/o.h}
