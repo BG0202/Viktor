@@ -130,7 +130,7 @@ function migrate(){
 let selected='',tool='select',mode='',historyBack=[],historyNext=[],snapshot=null
 let zoom=1,pan=[0,0],scale=1,offset=[0,0],ink='#172549',weight=9,fill='#6151ed',draft=null,gesture=null,guide=[],node=-1
 // Selection is transient. Only edits to the selected objects enter undo history.
-let selectionIds=new Set()
+let selectionIds=new Set(),boardSelection=new Set(),boardAnchor=null,boardListScroll=0,boardPress=null
 function selectIds(ids=[]){
  selectionIds=new Set([...ids].filter(id=>!doc.items.find(o=>o.id===id)?.locked))
  selected=Array.from(selectionIds).at(-1)||''
@@ -253,7 +253,7 @@ function commit(old){
 }
 function change(fn){let old=clone(doc);fn();commit(old)}
 function switchDoc(d,save=true,preview=false){
- doc=d;ensureBoards(doc);repairFrames();selectIds();tool='select';mode=preview?'projects':'';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();if(save)persist();refresh()
+ doc=d;ensureBoards(doc);repairFrames();selectIds();clearBoardSelection();tool='select';mode=preview?'projects':'';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();if(save)persist();refresh()
 }
 function fit(){focusId=null;zoom=1;pan=[0,0]}
 const rotate=([x,y],a)=>{let t=a*Math.PI/180;return [x*Math.cos(t)-y*Math.sin(t),x*Math.sin(t)+y*Math.cos(t)]}
@@ -589,7 +589,7 @@ function updateScene(temp,browsing,x,y){
   orderNodes(entry.content,buckets.get(b.id))
   let label=''
   if(!browsing&&doc.boards.length>1){
-   const active=b.id===doc.active,col=active?'#6146ec':'#656782'
+   const active=boardSelection.size&&['boards','dropBoard'].includes(mode)?boardSelection.has(b.id):b.id===doc.active,col=active?'#6146ec':'#656782'
    if(active)label+='<rect'+rect+' fill="none" stroke="'+col+'" stroke-width="'+1.5/scale+'" pointer-events="none"/>'
    const n=Math.floor(b.w*scale/8),title=n<4?i+1:b.title.length>n?b.title.slice(0,n-1)+'…':b.title
    label+='<text x="'+b.x+'" y="'+(b.y-7/scale)+'" font-size="'+12/scale+'" font-weight="600" fill="'+col+'" data-board="'+b.id+'">'+esc(String(title))+'</text>'
@@ -601,21 +601,81 @@ function updateScene(temp,browsing,x,y){
  orderNodes(sceneRoot,[...ordered,...buckets.get(null),sceneGuide])
  markup(sceneOverlay,overlay())
 }
+function clearBoardSelection(){
+ boardSelection.clear();boardAnchor=null;boardListScroll=0
+}
+function paintBoardSelection(){
+ if(mode!=='boards')return
+ const multi=boardSelection.size>0,bar=$('boardActions'),list=$('boardList')
+ if(!bar||!list)return
+ bar.innerHTML=multi?btn('copyBoards','Дублировать','copy','grow')+btn('dropBoards','Удалить','trash','danger grow'):btn('addBoard','Холст','plus','primary')+btn('overview','Показать всё','fit')
+ sheet.querySelector('h3').textContent=multi?'Выбрано · '+boardSelection.size:'Холсты · '+doc.boards.length
+ list.classList.toggle('board-multi',multi)
+ for(const b of list.querySelectorAll('[data-act^="focus:"]')){
+  const id=b.dataset.act.slice(6)
+  b.classList.toggle('active',multi?boardSelection.has(id):doc.active===id)
+  if(multi)b.setAttribute('aria-pressed',String(boardSelection.has(id)));else b.removeAttribute('aria-pressed')
+ }
+ draw()
+}
+function toggleBoard(id,range=false,modifier=false){
+ if(!doc.boards.some(b=>b.id===id))return
+ const first=!boardSelection.size
+ if(first){selectIds();tool='select';boardAnchor=modifier||range?doc.active:id}
+ if(range){
+  const ids=doc.boards.map(b=>b.id),a=ids.indexOf(boardAnchor),b=ids.indexOf(id)
+  for(const k of ids.slice(Math.min(a<0?b:a,b),Math.max(a<0?b:a,b)+1))boardSelection.add(k)
+ }else{
+  if(first&&modifier&&doc.active!==id)boardSelection.add(doc.active)
+  if(boardSelection.has(id))boardSelection.delete(id);else boardSelection.add(id)
+  boardAnchor=id
+ }
+ if(!boardSelection.size)boardAnchor=null
+ paintBoardSelection()
+}
 function boardsPanel(){
- const rows=doc.boards.map((b,i)=>row(btn('focus:'+b.id,(i+1)+' · '+b.title,'','grow '+(b.id===doc.active?'active':''))+'<small>'+display(b.w,b.unit)+' × '+display(b.h,b.unit)+' '+unitText(b.unit)+'</small>'+ico('editBoard:'+b.id,'Параметры холста','props')+(doc.boards.length>1?ico('dropBoard:'+b.id,'Удалить холст','trash','danger'):''))).join('')
- openPanel('boards','Холсты · '+doc.boards.length,row(btn('addBoard','Холст','plus','primary')+btn('overview','Показать всё','fit'))+'<div class="list">'+rows+'</div>')
+ if(mode==='boards')boardListScroll=$('boardList')?.scrollTop||0
+ boardSelection=new Set([...boardSelection].filter(id=>doc.boards.some(b=>b.id===id)))
+ const rows=doc.boards.map((b,i)=>'<div class="row board-row" data-board-row="'+b.id+'">'+btn('focus:'+b.id,(i+1)+' · '+b.title,'','grow '+(b.id===doc.active?'active':''))+'<small>'+display(b.w,b.unit)+' × '+display(b.h,b.unit)+' '+unitText(b.unit)+'</small>'+ico('editBoard:'+b.id,'Параметры холста','props')+(doc.boards.length>1?ico('dropBoard:'+b.id,'Удалить холст','trash','danger'):'')+'</div>').join('')
+ openPanel('boards','Холсты · '+doc.boards.length,'<div class="row" id="boardActions"></div><div class="list" id="boardList">'+rows+'</div>')
+ paintBoardSelection();$('boardList').scrollTop=boardListScroll
 }
 function focusBoard(id){
  doc.active=id;selectIds();tool='select';fit();focusId=id;persist();closePanel()
 }
-function removeBoard(id){
- if(doc.boards.length<2)return
+function confirmBoards(ids){
+ const targets=doc.boards.filter(b=>ids.includes(b.id))
+ if(!targets.length)return
+ if(targets.length>=doc.boards.length)return toast('Оставь хотя бы один холст')
+ boardListScroll=$('boardList')?.scrollTop||0
+ const title=targets.length===1?'Удалить «'+targets[0].title+'»?':'Удалить холсты ('+targets.length+')?'
+ openPanel('dropBoard',title,'<small>Объекты останутся в рабочей области.</small>'+row(btn('boards','Отмена')+btn('confirmBoards:'+targets.map(b=>b.id).join(','),'Удалить','','danger')))
+}
+function removeBoards(ids){
+ const targets=new Set(ids.filter(id=>doc.boards.some(b=>b.id===id)))
+ if(!targets.size||targets.size>=doc.boards.length)return
  change(()=>{
-  doc.boards=doc.boards.filter(t=>t.id!==id)
-  for(const o of doc.items)if(o.board===id)o.board=null
-  doc.active=board().id;selectIds();fit()
+  doc.boards=doc.boards.filter(t=>!targets.has(t.id))
+  for(const o of doc.items)if(targets.has(o.board))o.board=null
+  doc.active=board().id;boardSelection.clear();boardAnchor=null;selectIds();fit()
  })
  boardsPanel()
+}
+function duplicateBoards(){
+ const sources=doc.boards.filter(b=>boardSelection.has(b.id))
+ if(!sources.length)return
+ const dx=Math.max(...doc.boards.map(b=>b.x+b.w))+80-Math.min(...sources.map(b=>b.x))
+ change(()=>{
+  const map=new Map(),copies=sources.map(b=>{
+   const copy={...clone(b),id:uid(),title:b.title+' · копия',x:b.x+dx}
+   map.set(b.id,copy.id);return copy
+  })
+  const items=doc.items.filter(o=>map.has(o.board)).map(o=>({...clone(o),id:uid(),board:map.get(o.board),x:o.x+dx}))
+  doc.boards.push(...copies);doc.items.push(...items)
+  boardSelection=new Set(copies.map(b=>b.id));boardAnchor=copies.at(-1).id;doc.active=boardAnchor;selectIds();fit()
+ })
+ boardsPanel()
+ const list=$('boardList');list.scrollTop=list.scrollHeight
 }
 const screenPt=([x,y])=>[offset[0]+x*scale,offset[1]+y*scale]
 const dot=([x,y],k,r=6,color='white')=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+color+'" stroke="#6146ec" stroke-width="2"/><circle cx="'+x+'" cy="'+y+'" r="16" fill="transparent" data-h="'+k+'"/>'
@@ -785,7 +845,7 @@ function draw(anchor=null){
  const browsing=mode==='projects'
  const portraitDock=!mode&&matchMedia('(orientation:portrait)').matches
  const bottom=browsing||portraitDock||mode?Math.ceil(stage.getBoundingClientRect().bottom-nav.parentElement.getBoundingClientRect().top)+8:wide?nav.parentElement.offsetHeight+30:0
- const view=workspace(browsing)
+ const view=gesture?.kind==='moveBoards'?gesture.view:workspace(browsing)
  const top=browsing?(innerHeight<=500?0:70):H<300?0:56
  $('toast').style.bottom=portraitDock?bottom+'px':''
  scale=Math.max(.001,Math.min((W-(wide?110:32))/view.w,Math.max(browsing?1:60,H-top-bottom-36)/view.h))*(browsing?1:zoom)
@@ -813,8 +873,8 @@ function refresh(){
  const visibleIds=new Set(doc.items.filter(o=>!o.hidden).map(o=>o.id))
  selectIds([...selectionIds].filter(id=>visibleIds.has(id)))
  $('name').textContent=doc.title;$('file').innerHTML='<span id="name">'+esc(doc.title)+'</span>'+icon('down',16)
- $('actions').children[0].disabled=!!mode||(!historyBack.length&&!draft)
- $('actions').children[1].disabled=!!mode||!historyNext.length||!!draft
+ $('actions').children[0].disabled=!!mode&&mode!=='boards'||(!historyBack.length&&!draft)
+ $('actions').children[1].disabled=!!mode&&mode!=='boards'||!historyNext.length||!!draft
  const o=obj(),ctx=$('context')
  nav.parentElement.classList.toggle('browsing',mode==='projects')
  nav.parentElement.classList.toggle('dock',!mode)
@@ -841,7 +901,7 @@ function openPanel(m,title,body,ok=false){
  sheet.innerHTML=row(ico('back','Закрыть','close')+'<h3>'+esc(title)+'</h3>'+(ok?ico('apply','Готово','ok','primary'):''))+body
  sheet.scrollTop=0;refresh()
 }
-function closePanel(){readyFile=null;gradPointer=null;mode='';snapshot=null;sheet.innerHTML='';refresh()}
+function closePanel(){clearBoardSelection();readyFile=null;gradPointer=null;mode='';snapshot=null;sheet.innerHTML='';refresh()}
 function propertyValue(o,k){
  return ['w','h'].includes(k)?display(o[k])+' '+unitText(unit()):['stroke','fill'].includes(k)?chip(o[k]):k==='r'?new Set(o.r).size>1?'Разные':o.r[0]:o[k]+(k==='a'?'°':k==='o'?'%':'')
 }
@@ -1294,6 +1354,8 @@ function numeric(k){
 }
 function finishPanel(ok){
  if(mode==='dropBoard')return boardsPanel()
+ if(mode==='export'&&ex?.batch?.length){boardSelection=new Set(ex.batch);boardAnchor=ex.batch[0];return boardsPanel()}
+ if(mode==='boards'&&boardSelection.size){boardSelection.clear();boardAnchor=null;return paintBoardSelection()}
  if(mode==='renameLayer'){if(ok){const name=$('layerName').value.trim(),o=doc.items.find(t=>t.id===renameLayerId);if(o)change(()=>{o.name=name})}renameLayerId=null;return layers()}
  if(ok&&mode==='dimensions'&&sheet.querySelector('[aria-invalid=true]')){
   toast('Укажи положительный размер до 50 000 px');return
@@ -1340,13 +1402,14 @@ const webpOK=document.createElement('canvas').toDataURL('image/webp').startsWith
 if(!webpOK)delete formatNames.webp
 const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1
 let ex,readyFile
-function beginExport(){
- ex={fmt:'svg',name:doc.boards.length>1?doc.title+' — '+board().title:doc.title,bg:'original',area:doc.active,dpi:96,print:300,quality:92,icon:256,units:unit(),render:'auto'}
+function beginExport(batch=[]){
+ ex={batch,fmt:'svg',name:doc.boards.length>1?doc.title+' — '+board().title:doc.title,bg:'original',area:doc.active,dpi:96,print:300,quality:92,icon:256,units:unit(),render:'auto'}
  try{
   const prefs=JSON.parse(localStorage.getItem('viktor.export')||'{}')
   for(const key of ['fmt','dpi','print','quality','icon','render'])if(key in prefs)ex[key]=prefs[key]
   if(!Object.hasOwn(formatNames,ex.fmt))ex.fmt='svg'
  }catch{}
+ if(batch.length){ex.area=batch[0];ex.name=doc.title+' — холсты'}
  exportPanel()
 }
 function exportArea(options){
@@ -1379,7 +1442,7 @@ function exportPanel(){
  const o=exportSpec(ex),f=o.fmt
  const select=(key,label,values)=>'<label>'+label+'<select data-opt="'+key+'">'+Object.entries(values).map(([v,t])=>'<option value="'+v+'" '+(String(ex[key])===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label>'
  let fields=''
- if(chosen().length||doc.boards.length>1)fields+=select('area','Область',{...Object.fromEntries(doc.boards.map((b,i)=>[b.id,esc((i+1)+' · '+b.title)])),...(chosen().length?{selection:'Выделение ('+chosen().length+')'}:{})})
+ if(!ex.batch?.length&&(chosen().length||doc.boards.length>1))fields+=select('area','Область',{...Object.fromEntries(doc.boards.map((b,i)=>[b.id,esc((i+1)+' · '+b.title)])),...(chosen().length?{selection:'Выделение ('+chosen().length+')'}:{})})
  const opaque=['jpg','eps','tiff'].includes(f)
  fields+=select('bg','Фон',{original:opaque&&board(ex.area).bg==='none'?'Белый':'Как на холсте',...(!opaque?{none:'Прозрачный'}:{}),'#ffffff':'Белый','#000000':'Чёрный'})
  if(f==='svg')fields+=select('units','Размеры',{px:'Пиксели',mm:'Миллиметры',fluid:'Адаптивный'})
@@ -1389,14 +1452,14 @@ function exportPanel(){
   fields+=select('print','Растр, DPI',{96:96,150:150,300:300,600:600})
  }else{
   fields+=select('dpi','Разрешение',{48:'0,5× · 48 DPI',96:'1× · 96 DPI',150:'150 DPI',192:'2× · 192 DPI',288:'3× · 288 DPI',300:'300 DPI',384:'4× · 384 DPI',600:'600 DPI',...(![48,96,150,192,288,300,384,600].includes(ex.dpi)?{[ex.dpi]:'Свой размер'}:{})})
-  fields+='<label>Размер, px<div class="outDims"><input id="outW" inputmode="numeric" aria-label="Ширина файла" value="'+o.width+'"> × <input id="outH" inputmode="numeric" aria-label="Высота файла" value="'+o.height+'"></div></label>'
+  if(!ex.batch?.length)fields+='<label>Размер, px<div class="outDims"><input id="outW" inputmode="numeric" aria-label="Ширина файла" value="'+o.width+'"> × <input id="outH" inputmode="numeric" aria-label="Высота файла" value="'+o.height+'"></div></label>'
  }
  if(['jpg','webp'].includes(f))fields+='<label>Качество <b id="outQ">'+ex.quality+'%</b><input type="range" min="1" max="100" value="'+ex.quality+'" id="quality"></label>'
  const mm=display(o.w,'mm')+' × '+display(o.h,'mm')+' мм'
- const note=o.print?mm+' · RGB · '+(o.flat?'Растр '+o.width+' × '+o.height+' px'+(ex.render==='auto'?' для сохранения эффектов EPS':''):'Вектор. Текст и сложные эффекты — растр.'):
+ const note=ex.batch?.length?'Холсты: '+ex.batch.length+' · отдельные файлы в ZIP':o.print?mm+' · RGB · '+(o.flat?'Растр '+o.width+' × '+o.height+' px'+(ex.render==='auto'?' для сохранения эффектов EPS':''):'Вектор. Текст и сложные эффекты — растр.'):
   f==='svg'?mm+' · Вектор, текст остаётся текстом':f==='ico'?'PNG внутри ICO · пропорции сохранены':f==='png'||f==='tiff'?'Без потерь · RGB':f==='webp'?'DPI задаёт размер в пикселях.':'RGB'
- const tabs=Object.entries(formatNames).map(([k,t])=>btn('format:'+k,t,'',k===f?'active':'')).join('')+btn('exportProject','VIKTOR')
- openPanel('export','Экспорт','<div id="output"><div class="outFormats">'+tabs+'</div><div class="outFields"><label>Имя<input id="outName" maxlength="100" value="'+esc(ex.name)+'"></label>'+fields+'</div><small id="outInfo">'+note+'</small><div class="outActions">'+btn('save',(appleMobile?'Сохранить ':'Скачать ')+formatNames[f],'export','primary')+(!appleMobile&&navigator.canShare?btn('shareFile','Поделиться'):'')+'</div></div>')
+ const tabs=Object.entries(formatNames).map(([k,t])=>btn('format:'+k,t,'',k===f?'active':'')).join('')+(!ex.batch?.length?btn('exportProject','VIKTOR'):'')
+ openPanel('export','Экспорт','<div id="output"><div class="outFormats">'+tabs+'</div><div class="outFields"><label>Имя<input id="outName" maxlength="100" value="'+esc(ex.name)+'"></label>'+fields+'</div><small id="outInfo">'+note+'</small><div class="outActions">'+btn('save',(appleMobile?'Сохранить ':'Скачать ')+(ex.batch?.length?'ZIP':formatNames[f]),'export','primary')+(!appleMobile&&navigator.canShare?btn('shareFile','Поделиться'):'')+'</div></div>')
  const reset=()=>{$('outBackup')?.remove();readyFile=null;ex.name=$('outName').value;$('outInfo').textContent=note}
  $('outName').oninput=reset
  sheet.querySelectorAll('[data-opt]').forEach(el=>el.onchange=()=>{
@@ -1642,6 +1705,36 @@ async function outputFile(options){
  const name=p.name.trim().replace(/[\\/:*?"<>|]/g,'-').replace(/\.(svg|pdf|eps|png|jpe?g|webp|ico|tiff?)$/i,'')||'Виктор'
  return new File([blob],name+'.'+p.fmt,{type:blob.type})
 }
+// Store each selected artboard as an independent file in a standard UTF-8 ZIP.
+async function exportBoardZip(options){
+ const parts=[],directory=[],encoder=new TextEncoder()
+ const table=Uint32Array.from({length:256},(_,i)=>{let c=i;for(let j=0;j<8;j++)c=c&1?0xedb88320^(c>>>1):c>>>1;return c>>>0})
+ let offset=0,centralSize=0
+ const pages=doc.boards.filter(b=>options.batch.includes(b.id))
+ if(!pages.length||pages.length>65535)throw Error('Неверное количество холстов')
+ for(const [i,b] of pages.entries()){
+  const file=await outputFile({...options,area:b.id,name:(i+1)+' — '+b.title})
+  const bytes=new Uint8Array(await file.arrayBuffer()),name=encoder.encode(file.name)
+  let crc=0xffffffff
+  for(const value of bytes)crc=table[(crc^value)&255]^(crc>>>8)
+  crc=(crc^0xffffffff)>>>0
+  if(offset+30+name.length+bytes.length>0xffffffff)throw Error('Архив слишком большой')
+  const local=new Uint8Array(30),l=new DataView(local.buffer)
+  l.setUint32(0,0x04034b50,true);l.setUint16(4,20,true);l.setUint16(6,0x800,true);l.setUint16(12,33,true)
+  l.setUint32(14,crc,true);l.setUint32(18,bytes.length,true);l.setUint32(22,bytes.length,true);l.setUint16(26,name.length,true)
+  const central=new Uint8Array(46),c=new DataView(central.buffer)
+  c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x800,true);c.setUint16(14,33,true)
+  c.setUint32(16,crc,true);c.setUint32(20,bytes.length,true);c.setUint32(24,bytes.length,true);c.setUint16(28,name.length,true);c.setUint32(42,offset,true)
+  parts.push(local,name,file);directory.push(central,name)
+  offset+=local.length+name.length+bytes.length;centralSize+=central.length+name.length
+ }
+ if(offset+centralSize+22>0xffffffff)throw Error('Архив слишком большой')
+ const end=new Uint8Array(22),e=new DataView(end.buffer)
+ e.setUint32(0,0x06054b50,true);e.setUint16(8,pages.length,true);e.setUint16(10,pages.length,true)
+ e.setUint32(12,centralSize,true);e.setUint32(16,offset,true)
+ const name=options.name.trim().replace(/[\\/:*?"<>|]/g,'-').replace(/\.zip$/i,'')||'Виктор'
+ return new File([...parts,...directory,end],name+'.zip',{type:'application/zip'})
+}
 function saveFile(file){
  const url=URL.createObjectURL(file),a=document.createElement('a')
  a.href=url;a.download=file.name;document.body.append(a);a.click();a.remove()
@@ -1686,7 +1779,7 @@ async function sendExport(share){
  root.inert=true
  info.textContent='Готовлю файл…'
  try{
-  const file=readyFile||await outputFile(options)
+  const file=readyFile||await (options.batch?.length?exportBoardZip(options):outputFile(options))
   if(!root.isConnected)return
   readyFile=file
   const {fmt,print,quality,icon,render}=options
@@ -1728,6 +1821,7 @@ function choose(k){
 function run(action){
  const [a,k]=action.split(':'),o=obj(),i=Number(k)
  if(gesture||gradPointer)return
+ if(a==='export'&&mode==='boards'&&boardSelection.size){const ids=[...boardSelection];closePanel();return beginExport(ids)}
  if(['projects','layers','export','zoom'].includes(a)){
  if(draft)return toast('Сначала заверши контур')
  if(mode===a)return closePanel()
@@ -1748,7 +1842,7 @@ function run(action){
  if(draft){draft.ptsRaw.pop();if(!draft.ptsRaw.length)draft=null;break}
  let undo=a==='undo',from=undo?historyBack:historyNext,to=undo?historyNext:historyBack
  if(!from.length)return
- to.push(doc);doc=from.pop();if((!obj()||obj().hidden)&&tool==='nodes')tool='select';node=-1;persist();break
+ to.push(doc);doc=from.pop();if((!obj()||obj().hidden)&&tool==='nodes')tool='select';node=-1;persist();if(mode==='boards')return boardsPanel();break
  }
  case 'abort':draft=null;break
  case 'openPath':case 'closedPath':return finishPath(a==='closedPath')
@@ -1777,8 +1871,10 @@ function run(action){
  case 'overview':fit();focusId=workspace(true);selectIds();return closePanel()
  case 'focus':return focusBoard(k)
  case 'editBoard':doc.active=k;return canvasPanel(false)
- case 'dropBoard':return openPanel('dropBoard','Удалить «'+board(k).title+'»?', '<small>Объекты останутся в рабочей области.</small>'+row(btn('boards','Отмена')+btn('confirmBoard:'+k,'Удалить','','danger')))
- case 'confirmBoard':return removeBoard(k)
+ case 'dropBoard':return confirmBoards([k])
+ case 'dropBoards':return confirmBoards([...boardSelection])
+ case 'confirmBoards':return removeBoards(k.split(','))
+ case 'copyBoards':return duplicateBoards()
  case 'size':canvasPixels=k.split(',').map(Number);return showCanvasUnits(canvasUnit)
  case 'dimensions':return openSize()
  case 'units':
@@ -1918,6 +2014,38 @@ function endScrub(e,cancel=false){
   doc=s.before;({ink,fill,weight}=s.tools);updateCards();refresh()
  }else commit(s.before)
 }
+document.addEventListener('pointerdown',e=>{
+ if(boardPress)clearTimeout(boardPress.timer)
+ boardPress=null
+ if(mode!=='boards'||e.button!==0||e.isPrimary===false||e.ctrlKey||e.metaKey||e.shiftKey)return
+ const row=e.target.closest('[data-board-row]'),button=e.target.closest('button[data-act]')
+ if(!row||button&&!button.dataset.act.startsWith('focus:'))return
+ const press=boardPress={id:e.pointerId,board:row.dataset.boardRow,x:e.clientX,y:e.clientY,fired:false}
+ press.timer=setTimeout(()=>{
+  if(boardPress!==press||mode!=='boards')return
+  press.fired=true;toggleBoard(press.board)
+ },420)
+},true)
+document.addEventListener('pointermove',e=>{
+ if(boardPress&&e.pointerId===boardPress.id&&Math.hypot(e.clientX-boardPress.x,e.clientY-boardPress.y)>9)clearTimeout(boardPress.timer)
+},true)
+for(const name of ['pointerup','pointercancel'])document.addEventListener(name,e=>{
+ if(boardPress&&e.pointerId===boardPress.id)clearTimeout(boardPress.timer)
+},true)
+sheet.addEventListener('contextmenu',e=>{if(e.target.closest('[data-board-row]'))e.preventDefault()})
+document.addEventListener('click',e=>{
+ if(mode!=='boards')return
+ const row=e.target.closest('[data-board-row]'),button=e.target.closest('button[data-act]')
+ if(!row||button&&!button.dataset.act.startsWith('focus:'))return
+ if(boardPress?.fired||boardSelection.size||e.ctrlKey||e.metaKey||e.shiftKey||!button){
+  e.preventDefault();e.stopImmediatePropagation()
+  if(!boardPress?.fired){
+   if(boardSelection.size||e.ctrlKey||e.metaKey||e.shiftKey)toggleBoard(row.dataset.boardRow,e.shiftKey,e.ctrlKey||e.metaKey)
+   else focusBoard(row.dataset.boardRow)
+  }
+  boardPress=null
+ }
+},true)
 document.addEventListener('pointerdown',beginScrub,true)
 document.addEventListener('pointermove',moveScrub)
 document.addEventListener('pointerup',e=>endScrub(e))
@@ -1949,9 +2077,11 @@ document.addEventListener('keydown',e=>{
  if(scrub){if(e.key==='Escape')endScrub(null,true);return}
  if(e.key==='Escape'){if(mode)run('back');else{draft=null;selectIds();choose('select')}return}
  if(e.target.tagName==='INPUT'){if(e.key==='Enter'){e.target.blur();if($('sheet').querySelector('[data-act=apply]'))run('apply')}return}
- if(mode)return
+ if(mode==='boards'&&boardSelection.size&&['Delete','Backspace'].includes(e.key)){e.preventDefault();return confirmBoards([...boardSelection])}
+ if(mode==='boards'&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();boardSelection=new Set(doc.boards.map(b=>b.id));boardAnchor=doc.active;selectIds();tool='select';return paintBoardSelection()}
+ if(mode&&mode!=='boards')return
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();run(e.shiftKey?'redo':'undo')}
- if(obj()&&tool==='select'&&['Delete','Backspace'].includes(e.key))run('trash')
+ if(!mode&&obj()&&tool==='select'&&['Delete','Backspace'].includes(e.key))run('trash')
 })
 function repairFrames(){
  for(const o of doc.items){
@@ -1996,6 +2126,14 @@ stage.onpointerdown=e=>{
  }
  if(mode==='projects')return
  if(mode==='gradient')return gradientStart(e)
+ if(mode==='boards'&&boardSelection.size){
+  if(e.button!==0||gesture)return
+  const p=position(e),id=e.target.dataset.board||under(...toDoc(p))
+  if(!boardSelection.has(id))return
+  stage.setPointerCapture(e.pointerId);fingers.set(e.pointerId,p)
+  gesture={kind:'moveBoards',p,slop:e.pointerType==='touch'?7:3,moved:false,view:clone(workspace(false)),scale,old:clone(doc),targets:[...doc.boards.filter(b=>boardSelection.has(b.id)),...doc.items.filter(o=>boardSelection.has(o.board))].map(t=>[t,t.x,t.y])}
+  return
+ }
  if(mode&&mode!=='layers'){
   if(!['shapes','props','export','zoom','projects'].includes(mode))return
   closePanel()
@@ -2056,6 +2194,13 @@ function moveGesture(p){
  draw({focus:g.focus,mid});return
  }
  if(g.kind==='label')return
+ if(g.kind==='moveBoards'){
+  if(!g.moved&&distance(p,g.p)<g.slop)return
+  g.moved=true
+  const dx=(p[0]-g.p[0])/g.scale,dy=(p[1]-g.p[1])/g.scale
+  for(const [t,x,y] of g.targets){t.x=rd(x+dx);t.y=rd(y+dy)}
+  return draw()
+ }
  if(!g.moved&&distance(p,g.p)<g.slop)return
  if(!g.moved&&g.kind==='move'&&!selectionIds.has(g.hit))selectIds([g.hit])
  g.moved=true
@@ -2107,6 +2252,7 @@ stage.onpointerup=e=>{
  if(g.kind==='pinch'&&fingers.size)return
  if(g.kind!=='pinch')moveGesture(position(e))
  gesture=null;guide=[]
+ if(g.kind==='moveBoards'){if(!g.moved)return refresh();focusId=g.view;return commit(g.old)}
  if(g.kind==='drawBoard'){
   if(!g.moved)return refresh()
   const [x,y]=toDoc(position(e)),[sx,sy]=g.start,w=Math.round(Math.abs(x-sx)),h=Math.round(Math.abs(y-sy))
