@@ -65,9 +65,12 @@ function example(){
  for(let x of [251,749])add(base('rect',x,105,59,4,ink))
  return d
 }
+const demoId='builtin-altai'
+function builtinDemo(){const d=example();d.id=demoId;ensureBoards(d);return d}
+const demoProject={id:demoId,title:'Алтай',w:1000,h:1000,count:1}
 let doc,library=[],storageOK=true,emptyLibrary=false
 try{const saved=localStorage.getItem('viktor.projects');library=JSON.parse(saved||'[]');emptyLibrary=saved!==null&&!library.length;doc=JSON.parse(localStorage.getItem('viktor:'+library[0]?.id)||'null')}catch{}
-if(!doc)doc=emptyLibrary?empty():example()
+if(!doc)doc=builtinDemo()
 function migrate(){
  if(library.length)return
  try{
@@ -183,6 +186,7 @@ const obj=()=>doc.items.find(o=>o.id===selected)
 let notice
 function toast(t){clearTimeout(notice);$('toast').hidden=false;$('toast').textContent=t;notice=setTimeout(()=>$('toast').hidden=true,2600)}
 function persist(){
+ if(doc.id===demoId)return
  try{
  localStorage.setItem('viktor:'+doc.id,JSON.stringify(doc))
  library=[{id:doc.id,title:doc.title,w:board().w,h:board().h,count:doc.boards.length},...library.filter(p=>p.id!==doc.id)]
@@ -767,16 +771,17 @@ async function checkRelease(){
 }
 function projectRow(p,confirming=false){
  const name=btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')
+ if(p.id===demoId)return name+'<small>Встроенный пример</small>'
  if(confirming)return name+btn('erase:'+p.id,'Удалить','','danger')+ico('keep:'+p.id,'Отмена','close')
  return name+'<small>'+(p.count>1?'Холсты · '+p.count:rd(p.w)+' × '+rd(p.h)+' px')+'</small>'+ico('removeProject:'+p.id,'Удалить проект «'+p.title+'»','trash','danger')
 }
 function projectAction(action,id){
  const p=library.find(p=>p.id===id)
- if(!p||mode!=='projects')return
+ if(mode!=='projects'||(!p&&!(id===demoId&&action==='keep')))return
  const list=sheet.querySelector('.list')
  if(action!=='erase'){
   for(const button of list.querySelectorAll('[data-act^="load:"]')){
-   const item=library.find(t=>t.id===button.dataset.act.slice(5))
+   const item=[demoProject,...library].find(t=>t.id===button.dataset.act.slice(5))
    if(item)button.parentNode.innerHTML=projectRow(item,action==='removeProject'&&item===p)
   }
   return
@@ -793,7 +798,7 @@ function projectAction(action,id){
   try{localStorage.removeItem('viktor:'+id)}
   catch(e){localStorage.setItem('viktor.projects',JSON.stringify(saved));throw e}
   library=remaining
-  if(active)switchDoc(next||empty(),false)
+  if(active)switchDoc(next||builtinDemo(),false)
  }catch{return toast('Не удалось удалить проект')}
  projects()
  sheet.querySelector('.list').scrollTop=scroll
@@ -803,7 +808,7 @@ function previewProject(id){
  if(id!==doc.id){
   if(!storageOK)return toast('Сначала сохрани текущий проект')
   let next
-  try{next=JSON.parse(localStorage.getItem('viktor:'+id))}catch{}
+  try{next=id===demoId?builtinDemo():JSON.parse(localStorage.getItem('viktor:'+id))}catch{}
   if(!next||next.id!==id)return toast('Не удалось открыть проект')
   switchDoc(next,true,true)
  }
@@ -844,7 +849,7 @@ function projectGrip(){
  grip.onclick=e=>{if(!e.detail)setHeight(sheet.offsetHeight>innerHeight*.41?180:innerHeight*.58)}
 }
 function projects(){
- openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый проект','plus','primary')+btn('rename','Имя','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+(library.map(p=>row(projectRow(p))).join('')||'<small>Пока нет проектов. Начни рисовать на пустом холсте.</small>')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый проект','plus','primary')+btn('rename','Имя','props'),'wrap')+'<div class="list">'+([demoProject,...library].map(p=>row(projectRow(p))).join(''))+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
  projectGrip()
  checkRelease()
 }
@@ -1542,7 +1547,6 @@ function run(action){
   for(const [target,old] of sizing.targets)Object.assign(target,clone(old))
   sizing.locked=sizing.group;return sizePanel()
  case 'removeProject':case 'erase':case 'keep':return projectAction(a,k)
- case 'demo':return switchDoc(example())
  case 'load':return previewProject(k)
  case 'zoom':return openPanel('zoom','Масштаб',row(btn('scale:0.75','−')+btn('fit','Вписать','fit')+btn('scale:1.5','+'),'wrap'))
  case 'scale':zoom=clamp(zoom*i,.15,32);pan=pan.map(p=>p*i);return closePanel()
