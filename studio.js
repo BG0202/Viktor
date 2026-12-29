@@ -132,7 +132,7 @@ let zoom=1,pan=[0,0],scale=1,offset=[0,0],ink='#172549',weight=9,fill='#6151ed',
 // Selection is transient. Only edits to the selected objects enter undo history.
 let selectionIds=new Set()
 function selectIds(ids=[]){
- selectionIds=new Set(ids)
+ selectionIds=new Set([...ids].filter(id=>!doc.items.find(o=>o.id===id)?.locked))
  selected=Array.from(selectionIds).at(-1)||''
 }
 function toggleId(id){
@@ -1056,9 +1056,27 @@ function canvasPanel(fresh){
  openPanel('canvas',fresh===true?'Новый проект':fresh?'Новый холст':'Настройки холста',row('<input id="title" aria-label="Название" maxlength="70" value="'+(fresh===true?'Без названия '+(library.length+1):fresh?'Холст '+(doc.boards.length+1):esc(board().title))+'">')+row('<input id="cw" aria-label="Ширина" inputmode="decimal" value="'+(fresh?1080:board().w)+'"> × <input id="ch" aria-label="Высота" inputmode="decimal" value="'+(fresh?1080:board().h)+'">')+'<div class="row" id="unitBar"></div>'+row(btn('size:1080,1080','1:1')+btn('size:1080,1350','4:5')+btn('size:1080,1920','9:16')+btn('size:1920,1080','16:9'))+(!fresh?row(btn('field:bg','Фон холста')+chip(board().bg)):'')+'<small>Размеры от 16 до 4096 px</small>',true)
  showCanvasUnits(canvasUnit)
 }
+let layerCollapsed=new Set(),renameLayerId=null
+function layerThumb(o){
+ const size=28
+ if(o.type==='image')return '<img alt="" src="'+esc(imagePreview(o)||o.src||'')+'" style="width:28px;height:28px;object-fit:contain;border-radius:4px;flex:none;pointer-events:none">'
+ const t={...o,id:'thumb-'+o.id,x:o.w/2,y:o.h/2,a:0,tilt:0}
+ const pad=Math.max(o.sw||0,1)
+ return '<svg width="'+size+'" height="'+size+'" viewBox="'+[-pad,-pad,o.w+2*pad,o.h+2*pad].join(' ')+'" style="flex:none;pointer-events:none">'+shape(t,false)+'</svg>'
+}
 function layers(){
- const list=doc.items.map((o,i)=>row(ico('hide:'+i,o.hidden?'Показать':'Скрыть',o.hidden?'hide':'eye')+btn('pick:'+i,(o.board?board(o.board).title:'Вне холстов')+' · '+(o.text||names[o.type]),o.type,'grow '+(selectionIds.has(o.id)?'active':'')),'layer-row')).reverse()
- openPanel('layers','Слои · '+list.length,'<div class="list">'+(list.join('')||'<small>На холсте пока пусто</small>')+'</div>'+row(btn('field:bg','Фон холста')+chip(board().bg)))
+ const list=[]
+ for(const b of [...doc.boards,{id:null,title:'Вне холстов'}]){
+  const entries=doc.items.map((o,i)=>({o,i})).filter(({o})=>o.board===b.id).reverse()
+  if(!entries.length&&b.id===null)continue
+  const key=b.id||'outside',collapsed=layerCollapsed.has(key)
+  list.push('<button data-act="collapseLayers:'+key+'" style="width:100%;text-align:left;justify-content:flex-start;min-height:32px;font-weight:600">'+(collapsed?'▸':'▾')+' '+esc(b.title)+' · '+entries.length+'</button>')
+  if(!collapsed)for(const {o,i} of entries){
+   const label=o.name||o.text||names[o.type]
+   list.push(row(ico('hide:'+i,o.hidden?'Показать':'Скрыть',o.hidden?'hide':'eye')+'<button data-act="pick:'+i+'" class="grow '+(selectionIds.has(o.id)?'active':'')+'" style="min-width:0;justify-content:flex-start;gap:8px;overflow:hidden">'+layerThumb(o)+'<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(label)+'</span></button>'+btn('lockLayer:'+i,o.locked?'🔒':'🔓','','','Блокировка слоя')+btn('renameLayer:'+i,'⋯','','','Переименовать слой'),'layer-row'))
+  }
+ }
+ openPanel('layers','Слои · '+doc.items.length,'<div class="list">'+list.join('')+'</div>'+row(btn('field:bg','Фон холста')+chip(board().bg)))
  layerDrag(sheet.querySelector('.list'))
 }
 function layerDrag(list){
@@ -1069,7 +1087,7 @@ function layerDrag(list){
  function start(target,y){
   if(d)return
   const r=target.closest('.layer-row')
-  if(!r||!target.closest('[data-act^="pick:"]'))return
+  if(!r||!target.closest('[data-act^="pick:"]')||item(r).locked)return
   d={r,y,last:y,active:false,original:rows(),owner:item(r).board}
   d.timer=setTimeout(()=>{if(!d)return;d.active=true;d.snapshot=clone(doc);const box=d.r.getBoundingClientRect();d.offset=d.y-box.top;d.ghost=d.r.cloneNode(true);d.ghost.removeAttribute('id');Object.assign(d.ghost.style,{position:'fixed',left:box.left+'px',top:'0',width:box.width+'px',height:box.height+'px',margin:'0',zIndex:'2147483647',pointerEvents:'none',background:getComputedStyle(d.r.querySelector('button')).backgroundColor,borderRadius:'14px',boxShadow:'0 6px 24px #0003',outline:'2px solid #6146ec',willChange:'transform'});document.body.append(d.ghost);d.r.style.opacity='0';frame=requestAnimationFrame(tick)},320)
  }
@@ -1261,6 +1279,7 @@ function numeric(k){
  syncNumber()
 }
 function finishPanel(ok){
+ if(mode==='renameLayer'){if(ok){const name=$('layerName').value.trim(),o=doc.items.find(t=>t.id===renameLayerId);if(o)change(()=>{o.name=name})}renameLayerId=null;return layers()}
  if(ok&&mode==='dimensions'&&sheet.querySelector('[aria-invalid=true]')){
   toast('Укажи положительный размер до 50 000 px');return
  }
@@ -1771,7 +1790,10 @@ function run(action){
   return exportPanel()
  case 'save':case 'shareFile':return sendExport(a==='shareFile')
  case 'layers':return layers()
- case 'pick':if(doc.items[i].board)doc.active=doc.items[i].board;selectIds([doc.items[i].id]);tool='select';if(doc.items[i].hidden)change(()=>doc.items[i].hidden=false);return closePanel()
+ case 'collapseLayers':if(layerCollapsed.has(k))layerCollapsed.delete(k);else layerCollapsed.add(k);return layers()
+ case 'lockLayer':{const sc=sheet.querySelector('.list').scrollTop;change(()=>{doc.items[i].locked=!doc.items[i].locked;selectIds(selectionIds);tool='select'});layers();sheet.querySelector('.list').scrollTop=sc;return}
+ case 'renameLayer':renameLayerId=doc.items[i].id;return openPanel('renameLayer','Название слоя','<input id="layerName" maxlength="100" value="'+esc(doc.items[i].name||doc.items[i].text||names[doc.items[i].type])+'">',true)
+ case 'pick':if(doc.items[i].locked)return toast('Слой заблокирован');if(doc.items[i].board)doc.active=doc.items[i].board;selectIds([doc.items[i].id]);tool='select';if(doc.items[i].hidden)change(()=>doc.items[i].hidden=false);return closePanel()
  case 'hide':case 'up':case 'down':{
  let sc=sheet.querySelector('.list').scrollTop
  change(()=>{
@@ -1953,7 +1975,7 @@ stage.onpointerdown=e=>{
   closePanel()
  }
  if(e.pointerType==='mouse'&&e.button!==0)return
- const p=position(e),[x,y]=toDoc(p),hit=e.target.closest('[data-id]')?.dataset.id,h=e.target.dataset.h
+ const p=position(e),[x,y]=toDoc(p),hit=document.elementsFromPoint(e.clientX,e.clientY).map(el=>el.closest('[data-id]')?.dataset.id).find(id=>id&&doc.items.some(o=>o.id===id&&!o.locked)),h=e.target.dataset.h
  stage.setPointerCapture(e.pointerId);fingers.set(e.pointerId,p)
  if(fingers.size>1){
  if(fingers.size===2){
