@@ -870,8 +870,54 @@ async function exportProject(){
   saveFile(file)
  }catch{toast('Не удалось экспортировать проект')}
 }
+function validateProject(d){
+ const ok=(v)=>{if(!v)throw Error('Некорректный файл проекта')}
+ const num=v=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1e9
+ const id=v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(v)
+ const color=v=>typeof v==='string'&&/^(#[0-9a-f]{6}|none)$/i.test(v)
+ const pair=v=>Array.isArray(v)&&v.length===2&&v.every(num)
+ const paint=v=>color(v)||v==='gradient'||(v&&['linear','radial'].includes(v.kind)&&pair(v.a)&&pair(v.b)&&Array.isArray(v.stops)&&v.stops.length>=2&&v.stops.length<=256&&v.stops.every(t=>t&&num(t.p)&&num(t.alpha)&&color(t.c)&&t.c!=='none'))
+ ok(d&&typeof d.title==='string'&&Array.isArray(d.boards)&&d.boards.length>0&&d.boards.length<=1000&&Array.isArray(d.items)&&d.items.length<=100000)
+ const boards=new Set(),items=new Set()
+ for(const b of d.boards){
+  ok(b&&id(b.id)&&!boards.has(b.id)&&typeof b.title==='string'&&[b.x,b.y,b.w,b.h].every(num)&&b.w>0&&b.h>0&&color(b.bg)&&['px','mm','cm','in','pt'].includes(b.unit||'px'))
+  boards.add(b.id)
+ }
+ for(const o of d.items){
+  ok(o&&id(o.id)&&!items.has(o.id)&&['rect','ellipse','triangle','star','line','pen','pencil','text'].includes(o.type)&&[o.x,o.y,o.w,o.h,o.a,o.o,o.sw].every(num)&&o.w>0&&o.h>0&&color(o.stroke)&&paint(o.fill)&&Array.isArray(o.r)&&o.r.length===4&&o.r.every(num)&&(!o.board||boards.has(o.board))&&(o.tilt===undefined||num(o.tilt)))
+  if(o.pts!==undefined)ok(Array.isArray(o.pts)&&o.pts.length>0&&o.pts.every(p=>Array.isArray(p)&&p.length===4&&p.every(num)))
+  if(['pen','pencil','line'].includes(o.type))ok(o.pts?.length)
+  if(o.type==='text')ok(typeof o.text==='string'&&typeof o.font==='string'&&/^[a-zA-Z0-9 ,_-]+$/.test(o.font))
+  items.add(o.id)
+ }
+ ok(boards.has(d.active))
+ return d
+}
+function importProject(){
+ const input=document.createElement('input')
+ input.type='file';input.accept='.viktor,application/octet-stream,application/json'
+ input.style.display='none';document.body.append(input)
+ input.addEventListener('cancel',()=>input.remove(),{once:true})
+ input.onchange=async()=>{
+  const file=input.files[0];input.remove();if(!file)return
+  try{
+   if(file.size>100*1024*1024)throw Error('Файл больше 100 МБ')
+   const data=JSON.parse(await file.text())
+   if(data?.format!=='viktor'||data.version!==1)throw Error('Формат проекта не поддерживается')
+   const d=validateProject(data.project)
+   await writeQueue
+   if(!localDB||failed)throw Error('Локальное сохранение недоступно')
+   d.id=uid()
+   switchDoc(d)
+   await writeQueue
+   if(failed)throw Error('Проект открыт, но не сохранён')
+   toast('Проект импортирован')
+  }catch(e){toast(e instanceof SyntaxError?'Не удалось прочитать файл .viktor':e.message||'Ошибка импорта')}
+ }
+ input.click()
+}
 function projects(){
- openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый проект','plus','primary')+btn('rename','Имя','props')+btn('exportProject','Сохранить .viktor','export'),'wrap')+'<div class="list">'+([demoProject,...library].map(p=>row(projectRow(p))).join(''))+'</div><small>'+(storageOK?'Хранятся на устройстве':pending?'Сохранение…':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый проект','plus','primary')+btn('rename','Имя','props')+btn('exportProject','Сохранить .viktor','export')+btn('importProject','Открыть файл','plus'),'wrap')+'<div class="list">'+([demoProject,...library].map(p=>row(projectRow(p))).join(''))+'</div><small>'+(storageOK?'Хранятся на устройстве':pending?'Сохранение…':'Автосохранение недоступно')+'</small>')
  projectGrip()
  checkRelease()
 }
@@ -1544,6 +1590,7 @@ function run(action){
  case 'abort':draft=null;break
  case 'openPath':case 'closedPath':return finishPath(a==='closedPath')
  case 'projects':return projects()
+ case 'importProject':return importProject()
  case 'exportProject':return exportProject()
  case 'new':return canvasPanel(true)
  case 'canvas':return canvasPanel(false)
