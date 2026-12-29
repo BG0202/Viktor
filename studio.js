@@ -868,7 +868,7 @@ function layerDrag(list){
   const r=target.closest('.layer-row')
   if(!r||!target.closest('[data-act^="pick:"]'))return
   d={r,y,last:y,active:false,original:rows(),owner:item(r).board}
-  d.timer=setTimeout(()=>{if(!d)return;d.active=true;const box=d.r.getBoundingClientRect();d.offset=d.y-box.top;d.ghost=d.r.cloneNode(true);d.ghost.removeAttribute('id');Object.assign(d.ghost.style,{position:'fixed',left:box.left+'px',top:'0',width:box.width+'px',height:box.height+'px',margin:'0',zIndex:'2147483647',pointerEvents:'none',background:getComputedStyle(sheet).backgroundColor,borderRadius:'14px',boxShadow:'0 6px 24px #0003',outline:'2px solid #6146ec',willChange:'transform'});document.body.append(d.ghost);d.r.style.opacity='0';frame=requestAnimationFrame(tick)},320)
+  d.timer=setTimeout(()=>{if(!d)return;d.active=true;const box=d.r.getBoundingClientRect();d.offset=d.y-box.top;d.ghost=d.r.cloneNode(true);d.ghost.removeAttribute('id');Object.assign(d.ghost.style,{position:'fixed',left:box.left+'px',top:'0',width:box.width+'px',height:box.height+'px',margin:'0',zIndex:'2147483647',pointerEvents:'none',background:getComputedStyle(d.r.querySelector('button')).backgroundColor,borderRadius:'14px',boxShadow:'0 6px 24px #0003',outline:'2px solid #6146ec',willChange:'transform'});document.body.append(d.ghost);d.r.style.opacity='0';frame=requestAnimationFrame(tick)},320)
  }
  function move(y){
   if(!d)return
