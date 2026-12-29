@@ -71,12 +71,29 @@ const demoProject={id:demoId,title:'Алтай',w:1000,h:1000,count:1}
 let doc,library=[],storageOK=true,emptyLibrary=false
 let localDB, pending=0, failed=false
 const projectCache=new Map()
+const imageAssets=new Map(),imagePreviews=new Map(),savedAssets=new Set()
+async function previewAsset(id,src){
+ if(imagePreviews.has(id))return
+ const im=new Image();im.src=src;await im.decode()
+ const ratio=Math.min(1,1280/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.naturalWidth*ratio));c.height=Math.max(1,Math.round(im.naturalHeight*ratio))
+ try{c.getContext('2d').drawImage(im,0,0,c.width,c.height);const blob=await new Promise(resolve=>c.toBlob(resolve,'image/webp',.88));if(!blob)throw Error('Preview failed');imagePreviews.set(id,URL.createObjectURL(blob))}finally{c.width=c.height=0}
+}
+async function prepareImages(d){
+ for(const o of d.items||[]){if(o.type!=='image')continue
+  if(o.src){o.asset=uid();imageAssets.set(o.asset,o.src);delete o.src}
+  if(!imageAssets.has(o.asset)){const src=await dbRead('asset:'+o.asset);if(!src)throw Error('Missing image');imageAssets.set(o.asset,src);savedAssets.add(o.asset)}
+  try{await previewAsset(o.asset,imageAssets.get(o.asset))}catch{imagePreviews.set(o.asset,imageAssets.get(o.asset))}
+ }
+ return d
+}
+function assetEntries(d){return [...new Set(d.items.filter(o=>o.type==='image').map(o=>o.asset))].filter(id=>!savedAssets.has(id)).map(id=>['asset:'+id,imageAssets.get(id)])}
+function portableProject(d){const copy=clone(d);for(const o of copy.items)if(o.type==='image'){o.src=imageAssets.get(o.asset)||o.src;if(!o.src)throw Error('Missing image');delete o.asset}return copy}
 function openLocalDB(){return new Promise((resolve,reject)=>{const q=indexedDB.open('viktor-local',1);q.onupgradeneeded=()=>q.result.createObjectStore('data');q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);q.onblocked=()=>reject(Error('Database blocked'))})}
 function dbRead(key){return new Promise((resolve,reject)=>{const q=localDB.transaction('data').objectStore('data').get(key);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)})}
 function dbWrite(entries,remove){return new Promise((resolve,reject)=>{let tx;try{tx=localDB.transaction('data','readwrite',{durability:'strict'})}catch{tx=localDB.transaction('data','readwrite')}const store=tx.objectStore('data');for(const [k,v] of entries)store.put(v,k);if(remove)store.delete(remove);tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error)})}
 let writeQueue=Promise.resolve()
 function queueWrite(entries,remove){pending++;storageOK=false;const job=writeQueue.then(()=>dbWrite(entries,remove));writeQueue=job.then(()=>{pending--;storageOK=!pending&&!failed},()=>{pending--;failed=true;storageOK=false;toast('Ошибка сохранения. Не закрывай редактор')});return job}
-async function initStorage(){localDB=await openLocalDB();const saved=await dbRead('library');if(saved!==undefined){const loaded=await Promise.all(saved.map(async p=>[p.id,await dbRead('project:'+p.id)]));if(loaded.some(([id,d])=>!d||d.id!==id))throw Error('Missing project');library=saved;for(const [id,d] of loaded)projectCache.set(id,d);doc=clone(projectCache.get(library[0]?.id)||builtinDemo());return}if(!emptyLibrary)migrate();const entries=[];for(const p of library){const d=JSON.parse(localStorage.getItem('viktor:'+p.id));if(!d||d.id!==p.id)throw Error('Missing legacy project');projectCache.set(p.id,d);entries.push(['project:'+p.id,d])}await dbWrite([...entries,['library',library]]);doc=clone(projectCache.get(library[0]?.id)||builtinDemo())}
+async function initStorage(){localDB=await openLocalDB();const saved=await dbRead('library');if(saved!==undefined){const loaded=await Promise.all(saved.map(async p=>[p.id,await dbRead('project:'+p.id)]));if(loaded.some(([id,d])=>!d||d.id!==id))throw Error('Missing project');library=saved;for(const [id,d] of loaded){await prepareImages(d);projectCache.set(id,d);const entries=assetEntries(d);if(entries.length){await dbWrite([...entries,['project:'+id,d]]);for(const [key] of entries)savedAssets.add(key.slice(6))}}doc=clone(projectCache.get(library[0]?.id)||builtinDemo());return}if(!emptyLibrary)migrate();const entries=[];for(const p of library){const d=JSON.parse(localStorage.getItem('viktor:'+p.id));if(!d||d.id!==p.id)throw Error('Missing legacy project');await prepareImages(d);projectCache.set(p.id,d);entries.push(...assetEntries(d),['project:'+p.id,d])}await dbWrite([...entries,['library',library]]);doc=clone(projectCache.get(library[0]?.id)||builtinDemo())}
 function requestDurableStorage(){if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{})}
 window.addEventListener('pointerdown',requestDurableStorage,{once:true})
 window.addEventListener('beforeunload',e=>{if(pending||failed){e.preventDefault();e.returnValue=''}})
@@ -202,7 +219,8 @@ function persist(){
  const copy=clone(doc)
  library=[{id:doc.id,title:doc.title,w:board().w,h:board().h,count:doc.boards.length},...library.filter(p=>p.id!==doc.id)]
  projectCache.set(doc.id,copy)
- queueWrite([['project:'+doc.id,copy],['library',clone(library)]])
+ const assets=assetEntries(copy)
+ queueWrite([...assets,['project:'+doc.id,copy],['library',clone(library)]]).then(()=>{for(const [key] of assets)savedAssets.add(key.slice(6))},()=>{})
 }
 function commit(old){
  if(old&&JSON.stringify(old)!==JSON.stringify(doc)){
@@ -253,7 +271,7 @@ function path(points,closed,smooth){
 function coords(o){return o.pts.map(([x,y,a,b])=>[x*o.w,y*o.h,a*o.w,b*o.h])}
 function shape(o,live){
  let {w,h,type}=o,body
- if(type==='image')body='<image width="'+w+'" height="'+h+'" href="'+esc(o.src)+'" preserveAspectRatio="none"/>'
+ if(type==='image')body='<image width="'+w+'" height="'+h+'" href="'+esc((live?imagePreviews.get(o.asset):imageAssets.get(o.asset))||o.src||'')+'" preserveAspectRatio="none"/>'
  else if(type==='ellipse')body='<ellipse cx="'+w/2+'" cy="'+h/2+'" rx="'+w/2+'" ry="'+h/2+'"/>'
  else if(type==='rect'&&o.r.every(r=>r===o.r[0])){
   const half=Math.min(w,h)/2,r=clamp(o.r[0],0,half)
@@ -864,7 +882,7 @@ function projectGrip(){
 async function exportProject(project=doc){
  try{
   const name=project.title.trim().replace(/[\\/:*?"<>|]/g,'-').replace(/\.viktor$/i,'')||'Виктор'
-  const file=new File([JSON.stringify({format:'viktor',version:1,project})],name+'.viktor',{type:'application/octet-stream'})
+  const file=new File([JSON.stringify({format:'viktor',version:1,project:portableProject(project)})],name+'.viktor',{type:'application/octet-stream'})
   if(appleMobile&&navigator.canShare?.({files:[file]})){
    try{await navigator.share({files:[file]});return}catch(e){if(e.name==='AbortError')return}
   }
@@ -922,7 +940,7 @@ function importImages(){
       try{c.getContext('2d').drawImage(im,0,0);source=await encodeCanvas(c,'image/png')}finally{c.width=c.height=0}
      }
      const src=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(source)})
-     imported.push({src,w:im.naturalWidth,h:im.naturalHeight})
+     const asset=uid();imageAssets.set(asset,src);await previewAsset(asset,src);imported.push({asset,w:im.naturalWidth,h:im.naturalHeight})
     }finally{URL.revokeObjectURL(url)}
    }catch{toast('Не удалось открыть '+file.name)}
   }
@@ -932,7 +950,7 @@ function importImages(){
   mode='';tool='select'
   change(()=>{for(const [i,p] of imported.entries()){
    const scale=Math.min(1,b.w*.8/p.w,b.h*.8/p.h)
-   const o={...base('image',b.x+b.w/2+i*12,b.y+b.h/2+i*12,p.w*scale,p.h*scale,'none'),src:p.src}
+   const o={...base('image',b.x+b.w/2+i*12,b.y+b.h/2+i*12,p.w*scale,p.h*scale,'none'),asset:p.asset}
    put(o,b.id);ids.push(o.id)
   }selectIds(ids)})
  }
@@ -953,6 +971,7 @@ function importProject(){
    await writeQueue
    if(!localDB||failed)throw Error('Локальное сохранение недоступно')
    d.id=uid()
+   await prepareImages(d)
    switchDoc(d)
    await writeQueue
    if(failed)throw Error('Проект открыт, но не сохранён')
@@ -1962,8 +1981,10 @@ function moveGesture(p){
  else if(g.kind!=='text'&&g.kind!=='close')Object.assign(draft,{x:(sx+x)/2,y:(sy+y)/2,w:Math.max(1,Math.abs(x-sx)),h:Math.max(1,Math.abs(y-sy))})
  draw()
 }
-stage.onpointermove=e=>{if(gradPointer)return gradientMove(e);if(fingers.has(e.pointerId)){let p=position(e);fingers.set(e.pointerId,p);moveGesture(p)}}
+let moveFrame=0,latestMove=null
+stage.onpointermove=e=>{if(gradPointer)return gradientMove(e);if(fingers.has(e.pointerId)){let p=position(e);fingers.set(e.pointerId,p);latestMove=p;if(!moveFrame)moveFrame=requestAnimationFrame(()=>{moveFrame=0;if(gesture&&latestMove)moveGesture(latestMove)})}}
 stage.onpointerup=e=>{
+ if(moveFrame){cancelAnimationFrame(moveFrame);moveFrame=0}
  if(gradPointer)return gradientEnd(e)
  if(!fingers.has(e.pointerId))return
  fingers.delete(e.pointerId)
