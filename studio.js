@@ -156,8 +156,11 @@ function marquee(g,p){
  const l=Math.min(g.p[0],p[0]),t=Math.min(g.p[1],p[1]),w=Math.abs(p[0]-g.p[0]),h=Math.abs(p[1]-g.p[1])
  g.box=[l,t,w,h]
  let [x,y]=toDoc([l,t]),[r,b]=toDoc([l+w,t+h])
- x=Math.max(0,x);y=Math.max(0,y);r=Math.min(doc.w,r);b=Math.min(doc.h,b)
- selectIds(x>r||y>b?[]:g.geometry.filter(s=>touches(s,x,y,r,b)).map(s=>s.o.id))
+ selectIds(g.geometry.filter(s=>{
+  if(!s.o.board)return touches(s,x,y,r,b)
+  const a=board(s.o.board),left=Math.max(x,a.x),top=Math.max(y,a.y),right=Math.min(r,a.x+a.w),bottom=Math.min(b,a.y+a.h)
+  return left<=right&&top<=bottom&&touches(s,left,top,right,bottom)
+ }).map(s=>s.o.id))
  $('context').innerHTML='<strong>Выбрано · '+selectionIds.size+'</strong>'
 }
 function rotateMany(g,x,y){
@@ -182,7 +185,7 @@ function toast(t){clearTimeout(notice);$('toast').hidden=false;$('toast').textCo
 function persist(){
  try{
  localStorage.setItem('viktor:'+doc.id,JSON.stringify(doc))
- library=[{id:doc.id,title:doc.title,w:doc.w,h:doc.h},...library.filter(p=>p.id!==doc.id)]
+ library=[{id:doc.id,title:doc.title,w:board().w,h:board().h,count:doc.boards.length},...library.filter(p=>p.id!==doc.id)]
  localStorage.setItem('viktor.projects',JSON.stringify(library));storageOK=true
  }catch{storageOK=false;toast('Не удалось сохранить на устройстве. Скачай SVG')}
 }
@@ -195,9 +198,9 @@ function commit(old){
 }
 function change(fn){let old=clone(doc);fn();commit(old)}
 function switchDoc(d,save=true,preview=false){
- doc=d;repairFrames();selectIds();tool='select';mode=preview?'projects':'';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();if(save)persist();refresh()
+ doc=d;ensureBoards(doc);repairFrames();selectIds();tool='select';mode=preview?'projects':'';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();if(save)persist();refresh()
 }
-function fit(){zoom=1;pan=[0,0]}
+function fit(){focusId=null;zoom=1;pan=[0,0]}
 const rotate=([x,y],a)=>{let t=a*Math.PI/180;return [x*Math.cos(t)-y*Math.sin(t),x*Math.sin(t)+y*Math.cos(t)]}
 // A one-axis group stretch can make a rotated member's axes non-perpendicular.
 function vector(o,x,y){
@@ -435,11 +438,87 @@ function gradAction(a,k){
  syncGrad(true)
 }
 
-const content=live=>'<rect width="'+doc.w+'" height="'+doc.h+'" fill="'+doc.bg+'"/>'+doc.items.filter(o=>!o.hidden).map(o=>shape(o,live)).join('')
+// Objects use workspace coordinates. null ownership is the free space above all boards.
+let focusId=null
+function ensureBoards(d){
+ if(!d.boards?.length){
+  const first={id:uid(),title:'Холст 1',x:0,y:0,w:d.w,h:d.h,bg:d.bg,unit:d.unit||'px'}
+  d.boards=[first];d.active=first.id
+  for(const o of d.items)o.board=first.id
+ }
+}
+function board(id=doc.active){return doc.boards.find(b=>b.id===id)||doc.boards[0]}
+function under(x,y){return doc.boards.find(b=>x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h)?.id??null}
+function put(o,id){
+ o.board=id
+ if(id)doc.active=id
+ doc.items.push(o)
+}
+function arrange(){
+ let x=0
+ for(const b of doc.boards){
+  const dx=x-b.x
+  if(dx)for(const o of doc.items)if(o.board===b.id)o.x+=dx
+  b.x=x;x+=b.w+Math.max(80,b.w*.12)
+ }
+}
+function workspace(browsing){
+ if(!browsing&&typeof focusId==='object'&&focusId)return focusId
+ if(!browsing&&focusId){
+  const b=doc.boards.find(t=>t.id===focusId)
+  if(b)return b
+ }
+ const last=doc.boards.at(-1)
+ let x=0,y=0,r=last.x+last.w,b=Math.max(...doc.boards.map(t=>t.h))
+ if(browsing){
+  const outside=doc.items.filter(t=>!t.hidden&&!t.board)
+  if(outside.length){
+   const f=frameFor(outside)
+   x=Math.min(x,f.x-f.w/2);y=Math.min(y,f.y-f.h/2)
+   r=Math.max(r,f.x+f.w/2);b=Math.max(b,f.y+f.h/2)
+  }
+ }
+ return {x,y,w:r-x,h:b-y}
+}
+function scene(temp,browsing){
+ const buckets=new Map([[null,[]]])
+ for(const b of doc.boards)buckets.set(b.id,[])
+ for(const o of doc.items)if(!o.hidden)buckets.get(o.board)?.push(shape(o,true))
+ if(temp)buckets.get(draft.board)?.push(temp)
+ let out=''
+ for(const [i,b] of doc.boards.entries()){
+  const rect=' x="'+b.x+'" y="'+b.y+'" width="'+b.w+'" height="'+b.h+'"'
+  const clip='paper'+i
+  out+='<clipPath id="'+clip+'"><rect'+rect+'/></clipPath><rect'+rect+' fill="url(#checks)"/><rect'+rect+' fill="'+b.bg+'"/><g clip-path="url(#'+clip+')">'+buckets.get(b.id).join('')+'</g>'
+  if(!browsing&&doc.boards.length>1){
+   const active=b.id===doc.active,col=active?'#6146ec':'#656782'
+   if(active)out+='<rect'+rect+' fill="none" stroke="'+col+'" stroke-width="'+1.5/scale+'" pointer-events="none"/>'
+   const n=Math.floor(b.w*scale/8),label=n<4?i+1:b.title.length>n?b.title.slice(0,n-1)+'…':b.title
+   out+='<text x="'+b.x+'" y="'+(b.y-7/scale)+'" font-size="'+12/scale+'" font-weight="600" fill="'+col+'" data-board="'+b.id+'">'+esc(String(label))+'</text>'
+  }
+ }
+ return out+buckets.get(null).join('')
+}
+function boardsPanel(){
+ const rows=doc.boards.map((b,i)=>row(btn('focus:'+b.id,(i+1)+' · '+b.title,'','grow '+(b.id===doc.active?'active':''))+'<small>'+display(b.w,b.unit)+' × '+display(b.h,b.unit)+' '+unitText(b.unit)+'</small>'+ico('editBoard:'+b.id,'Параметры холста','props')+(doc.boards.length>1?ico('dropBoard:'+b.id,'Удалить холст','trash','danger'):''))).join('')
+ openPanel('boards','Холсты · '+doc.boards.length,row(btn('addBoard','Холст','plus','primary')+btn('overview','Показать всё','fit'))+'<div class="list">'+rows+'</div>')
+}
+function focusBoard(id){
+ doc.active=id;selectIds();tool='select';fit();focusId=id;persist();closePanel()
+}
+function removeBoard(id){
+ if(doc.boards.length<2)return
+ change(()=>{
+  doc.boards=doc.boards.filter(t=>t.id!==id)
+  for(const o of doc.items)if(o.board===id)o.board=null
+  doc.active=board().id;arrange();selectIds();fit()
+ })
+ closePanel()
+}
 const screenPt=([x,y])=>[offset[0]+x*scale,offset[1]+y*scale]
 const dot=([x,y],k,r=6,color='white')=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+color+'" stroke="#6146ec" stroke-width="2"/><circle cx="'+x+'" cy="'+y+'" r="16" fill="transparent" data-h="'+k+'"/>'
 // SVG uses 96 document pixels per inch. Zoom never enters these conversions.
-const unit=()=>doc.unit==='mm'?'mm':'px'
+const unit=()=>board().unit==='mm'?'mm':'px'
 const unitText=u=>u==='mm'?'мм':'px'
 const perUnit=u=>u==='mm'?96/25.4:1
 const display=(n,u=unit())=>String(rd(n/perUnit(u))).replace('.',',')
@@ -604,10 +683,11 @@ function draw(){
  const browsing=mode==='projects'
  const portraitDock=!mode&&matchMedia('(orientation:portrait)').matches
  const bottom=browsing||portraitDock?Math.ceil(stage.getBoundingClientRect().bottom-nav.parentElement.getBoundingClientRect().top)+8:wide?nav.parentElement.offsetHeight+30:0
+ const view=workspace(browsing)
  const top=browsing?(innerHeight<=500?0:70):H<300?0:56
  $('toast').style.bottom=portraitDock?bottom+'px':''
- scale=Math.max(.001,Math.min((W-(wide?110:32))/doc.w,Math.max(browsing?1:60,H-top-bottom-36)/doc.h))*(browsing?1:zoom)
- offset=[(W-doc.w*scale)/2+(browsing?0:pan[0]),(H+top-bottom-doc.h*scale)/2+(browsing?0:pan[1])]
+ scale=Math.max(.001,Math.min((W-(wide?110:32))/view.w,Math.max(browsing?1:60,H-top-bottom-36)/view.h))*(browsing?1:zoom)
+ offset=[(W-view.w*scale)/2-view.x*scale+(browsing?0:pan[0]),(H+top-bottom-view.h*scale)/2-view.y*scale+(browsing?0:pan[1])]
  const [x,y]=offset
  let temp=''
  if(draft){
@@ -617,7 +697,7 @@ function draw(){
  if(tool==='pen')temp+=points.map(([u,v],i)=>'<circle cx="'+u+'" cy="'+v+'" r="'+(i?4:7)/scale+'" stroke="#6146ec" stroke-width="'+2/scale+'" fill="white"/>').join('')+'<path stroke="#6146ec" stroke-width="'+1.5/scale+'" d="M'+last[0]+' '+last[1]+'l'+last[2]+' '+last[3]+'"/>'
  }else temp=shape(draft,false)
  }
- stage.innerHTML='<defs><clipPath id="paper"><rect width="'+doc.w+'" height="'+doc.h+'"/></clipPath><pattern id="checks" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="white"/><path d="M0 0h8v8H0ZM8 8h8v8H8Z" fill="#eeeef4"/></pattern></defs><rect x="'+x+'" y="'+y+'" width="'+doc.w*scale+'" height="'+doc.h*scale+'" fill="url(#checks)" style="filter:drop-shadow(0 4px 10px #2725431c)"/><g transform="translate('+x+' '+y+') scale('+scale+')"><g clip-path="url(#paper)">'+content(true)+temp+'</g>'+guide.join('')+'</g>'+overlay()
+ stage.innerHTML='<defs><pattern id="checks" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="white"/><path d="M0 0h8v8H0ZM8 8h8v8H8Z" fill="#eeeef4"/></pattern></defs><g transform="translate('+x+' '+y+') scale('+scale+')">'+scene(temp,browsing)+guide.join('')+'</g>'+overlay()
  placeSize(W,H,bottom)
  $('zoom').innerHTML=icon('fit',17)+Math.round(scale*100)+'%'
 }
@@ -641,7 +721,7 @@ function refresh(){
  if(tool==='frame')ctx.innerHTML='<span>Обведи объекты по диагонали</span>'+btn('all','Все')
  else if(tool==='select'&&selectionIds.size>1)ctx.innerHTML='<strong>×'+selectionIds.size+'</strong>'+chipBtn('fill',chosen().every(t=>JSON.stringify(t.fill)===JSON.stringify(o.fill))?o.fill:'mixed')+btn('field:o',chosen().every(t=>t.o===o.o)?o.o+'%':'— %','','','Непрозрачность')+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+ico('clear','Снять выделение','close')
  else if(tool==='select'&&o)ctx.innerHTML=btn('props','Свойства','props','active')+chipBtn('fill',o.fill)+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+(o.type==='text'?ico('editText','Изменить текст','text'):o.pts?ico('nodes','Править узлы'):o.type==='rect'?btn('field:r','◜ '+rd(o.r[0]),'','','Скругление'):btn('field:a',o.a+'°'))
- else if(tool==='select')ctx.innerHTML=btn('new','Новый холст','plus','active')+'<div class="grow" style="max-width:90px"></div>'+btn('canvas',sizeText(doc),'props')
+ else if(tool==='select')ctx.innerHTML=btn('addBoard','Холст','plus','active')+btn('boards',String(doc.boards.length),'layers','','Холсты')+btn('canvas',sizeText(board()),'props','grow')
  else if(tool==='nodes')ctx.innerHTML='<span>Тяни узлы</span>'+btn('removePoint','Удалить узел')+ico('tool:select','Готово','ok','primary')
  else if(tool==='pen'&&draft)ctx.innerHTML=ico('abort','Сбросить','close')+btn('openPath','Линия')+btn('closedPath','Замкнуть','','primary')
  else ctx.innerHTML='<span>'+(hints[tool]||names[tool]+' · потяни')+'</span>'+(['pencil','pen','line'].includes(tool)?chipBtn('ink',ink)+btn('field:weight',weight+' px'):tool==='text'||tool==='hand'?'':chipBtn('fill',fill))
@@ -688,7 +768,7 @@ async function checkRelease(){
 function projectRow(p,confirming=false){
  const name=btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')
  if(confirming)return name+btn('erase:'+p.id,'Удалить','','danger')+ico('keep:'+p.id,'Отмена','close')
- return name+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>'+ico('removeProject:'+p.id,'Удалить проект «'+p.title+'»','trash','danger')
+ return name+'<small>'+(p.count>1?'Холсты · '+p.count:rd(p.w)+' × '+rd(p.h)+' px')+'</small>'+ico('removeProject:'+p.id,'Удалить проект «'+p.title+'»','trash','danger')
 }
 function projectAction(action,id){
  const p=library.find(p=>p.id===id)
@@ -764,19 +844,21 @@ function projectGrip(){
  grip.onclick=e=>{if(!e.detail)setHeight(sheet.offsetHeight>innerHeight*.41?180:innerHeight*.58)}
 }
 function projects(){
- openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+(library.map(p=>row(projectRow(p))).join('')||'<small>Пока нет проектов. Начни рисовать на пустом холсте.</small>')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый проект','plus','primary')+btn('rename','Имя','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+(library.map(p=>row(projectRow(p))).join('')||'<small>Пока нет проектов. Начни рисовать на пустом холсте.</small>')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
  projectGrip()
  checkRelease()
 }
 function canvasPanel(fresh){
  creating=fresh
- canvasUnit=unit();canvasPixels=fresh?[1080,1080]:[doc.w,doc.h]
- openPanel('canvas',fresh?'Новый холст':'Настройки холста',row('<input id="title" aria-label="Название" maxlength="70" value="'+(fresh?'Без названия '+library.length:esc(doc.title))+'">')+row('<input id="cw" aria-label="Ширина" inputmode="decimal" value="'+(fresh?1080:doc.w)+'"> × <input id="ch" aria-label="Высота" inputmode="decimal" value="'+(fresh?1080:doc.h)+'">')+'<div class="row" id="unitBar"></div>'+row(btn('size:1080,1080','1:1')+btn('size:1080,1350','4:5')+btn('size:1080,1920','9:16')+btn('size:1920,1080','16:9'))+(!fresh?row(btn('field:bg','Фон холста')+chip(doc.bg)):'')+'<small>Размеры от 16 до 4096 px</small>',true)
+ canvasUnit=unit();canvasPixels=fresh?[1080,1080]:[board().w,board().h]
+ openPanel('canvas',fresh===true?'Новый проект':fresh?'Новый холст':'Настройки холста',row('<input id="title" aria-label="Название" maxlength="70" value="'+(fresh===true?'Без названия '+(library.length+1):fresh?'Холст '+(doc.boards.length+1):esc(board().title))+'">')+row('<input id="cw" aria-label="Ширина" inputmode="decimal" value="'+(fresh?1080:board().w)+'"> × <input id="ch" aria-label="Высота" inputmode="decimal" value="'+(fresh?1080:board().h)+'">')+'<div class="row" id="unitBar"></div>'+row(btn('size:1080,1080','1:1')+btn('size:1080,1350','4:5')+btn('size:1080,1920','9:16')+btn('size:1920,1080','16:9'))+(!fresh?row(btn('field:bg','Фон холста')+chip(board().bg)):'')+'<small>Размеры от 16 до 4096 px</small>',true)
  showCanvasUnits(canvasUnit)
 }
 function layers(){
- const list=doc.items.map((o,i)=>row(ico('hide:'+i,o.hidden?'Показать':'Скрыть',o.hidden?'hide':'eye')+btn('pick:'+i,o.text||names[o.type],o.type,'grow '+(selectionIds.has(o.id)?'active':''))+(i<doc.items.length-1?ico('up:'+i,'Выше','up'):'<div style="width:44px"></div>')+(i?ico('down:'+i,'Ниже','down'):'<div style="width:44px"></div>'))).reverse()
- openPanel('layers','Слои · '+list.length,'<div class="list">'+(list.join('')||'<small>На холсте пока пусто</small>')+'</div>'+row(btn('field:bg','Фон холста')+chip(doc.bg)))
+ const list=doc.items.map((o,i)=>{
+ const prev=doc.items.findLastIndex((t,j)=>j<i&&t.board===o.board),next=doc.items.findIndex((t,j)=>j>i&&t.board===o.board)
+ return row(ico('hide:'+i,o.hidden?'Показать':'Скрыть',o.hidden?'hide':'eye')+btn('pick:'+i,(o.board?board(o.board).title:'Вне холстов')+' · '+(o.text||names[o.type]),o.type,'grow '+(selectionIds.has(o.id)?'active':''))+(next>=0?ico('up:'+i,'Выше','up'):'<div style="width:44px"></div>')+(prev>=0?ico('down:'+i,'Ниже','down'):'<div style="width:44px"></div>'))}).reverse()
+ openPanel('layers','Слои · '+list.length,'<div class="list">'+(list.join('')||'<small>На холсте пока пусто</small>')+'</div>'+row(btn('field:bg','Фон холста')+chip(board().bg)))
 }
 function textPanel(pt){
  textPoint=pt
@@ -803,17 +885,17 @@ try{
  if(Object.keys(palettes).includes(saved))paletteId=saved
 }catch{}
 function paintValue(k){
- return k==='bg'?doc.bg:k==='ink'?ink:obj()?obj()[k]:fill
+ return k==='bg'?board().bg:k==='ink'?ink:obj()?obj()[k]:fill
 }
 function setPaint(k,c){
- if(k==='bg')doc.bg=c
+ if(k==='bg')board().bg=c
  else if(k==='ink')ink=c
  else if(k==='fill')applyPaint(c)
  else for(const target of chosen()){target.stroke=c;if(!target.sw)target.sw=weight}
 }
 function makePalette(box,quick){
  if(paletteId!=='spectrum'){
-  const project=[doc.bg,...doc.items.flatMap(o=>[...(isGradient(o.fill)?asGradient(o.fill).stops.map(s=>s.c):[o.fill]),o.sw?o.stroke:null])]
+  const project=[board().bg,...doc.items.flatMap(o=>[...(isGradient(o.fill)?asGradient(o.fill).stops.map(s=>s.c):[o.fill]),o.sw?o.stroke:null])]
   const list=paletteId==='samples'?palette:[...new Set(project.filter(v=>/^#[\da-f]{6}$/i.test(v)))]
   if(!list.length)list.push(...palette)
   if(quick)list.splice(28)
@@ -930,22 +1012,29 @@ function finishPanel(ok){
  if(back==='canvas'){canvasPanel(false);canvasPixels=canvasValues.px;showCanvasUnits(canvasValues.u);for(const k of ['cw','ch','title'])$(k).value=canvasValues[k]}
  return
  }
+ if(ok&&mode==='rename')change(()=>{doc.title=$('projectTitle').value.trim()||'Без названия'})
  if(ok&&mode==='canvas'){
  const [w,h]=parseCanvas(),title=$('title').value.trim()||'Без названия'
  if(![w,h].every(n=>Number.isFinite(n)&&n>=16-1e-6&&n<=4096+1e-6))return toast('Укажи размер от 16 до 4096 px')
- if(creating)return switchDoc({...empty(title,w,h),unit:canvasUnit})
- change(()=>{Object.assign(doc,{w,h,title,unit:canvasUnit});fit()})
+ if(creating===true)return switchDoc({...empty(title,w,h),unit:canvasUnit})
+ change(()=>{
+  if(creating){
+   const b={id:uid(),title,x:0,y:0,w,h,bg:'#ffffff',unit:canvasUnit}
+   doc.boards.push(b);doc.active=b.id
+  }else Object.assign(board(),{w,h,title,unit:canvasUnit})
+  arrange();selectIds();fit()
+ })
  }
  if(ok&&mode==='text'){
  let text=$('words').value.trim(),font=$('font').value,bold=$('bold').classList.contains('active')
  if(!text)return $('words').focus()
  const ctx=document.createElement('canvas').getContext('2d')
  ctx.font=(bold?'bold ':'')+'100px '+font
- const ratio=ctx.measureText(text).width/100,h=textPoint?Math.min(doc.h/9,doc.w*.9/ratio):obj().h
+ const ratio=ctx.measureText(text).width/100,h=textPoint?Math.min(board().h/9,board().w*.9/ratio):obj().h
  change(()=>{
  let o=textPoint?base('text',...textPoint,ratio*h,h,ink):obj()
  Object.assign(o,{text,font,bold,w:Math.max(1,ratio*h)})
- if(textPoint){o.x=clamp(o.x,o.w/2,doc.w-o.w/2);doc.items.push(o);selectIds([o.id]);tool='select'}
+ if(textPoint){put(o,under(...textPoint));selectIds([o.id]);tool='select'}
  })
  }
  closePanel()
@@ -957,7 +1046,7 @@ if(!webpOK)delete formatNames.webp
 const appleMobile=/iPad|iPhone|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1
 let ex,readyFile
 function beginExport(){
- ex={fmt:'svg',name:doc.title,bg:'original',area:'page',dpi:96,print:300,quality:92,icon:256,units:unit(),render:'auto'}
+ ex={fmt:'svg',name:doc.boards.length>1?doc.title+' — '+board().title:doc.title,bg:'original',area:doc.active,dpi:96,print:300,quality:92,icon:256,units:unit(),render:'auto'}
  try{
   const prefs=JSON.parse(localStorage.getItem('viktor.export')||'{}')
   for(const key of ['fmt','dpi','print','quality','icon','render'])if(key in prefs)ex[key]=prefs[key]
@@ -966,7 +1055,8 @@ function beginExport(){
  exportPanel()
 }
 function exportArea(options){
- let items=doc.items.filter(o=>!o.hidden),x=0,y=0,w=doc.w,h=doc.h
+ const page=board(options.area)
+ let items=doc.items.filter(o=>!o.hidden&&o.board===page.id),{x,y,w,h}=page
  if(options.area==='selection'&&chosen().length){
   items=chosen()
   const b=frameFor(items),pad=Math.max(...items.map(o=>o.sw||0))/2
@@ -980,7 +1070,7 @@ function exportSpec(options){
  const dpi=print?options.print:options.dpi
  const width=icon?options.icon:Math.max(1,Math.round(area.w*dpi/96))
  const height=icon?options.icon:Math.max(1,Math.round(area.h*dpi/96))
- let paper=bg==='original'?doc.bg:bg
+ let paper=bg==='original'?board(options.area).bg:bg
  if(['jpg','eps','tiff'].includes(fmt)&&paper==='none')paper='#ffffff'
  const flat=print&&(options.render==='flat'||fmt==='eps'&&area.items.some(o=>o.o<100||isGradient(o.fill)&&(!solidGradient(o.fill)||o.type==='text')||o.type==='text'&&o.sw))
  return {...options,...area,print,dpi,width,height,paper,flat}
@@ -994,9 +1084,9 @@ function exportPanel(){
  const o=exportSpec(ex),f=o.fmt
  const select=(key,label,values)=>'<label>'+label+'<select data-opt="'+key+'">'+Object.entries(values).map(([v,t])=>'<option value="'+v+'" '+(String(ex[key])===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label>'
  let fields=''
- if(chosen().length)fields+=select('area','Область',{page:'Весь холст',selection:'Выделение ('+chosen().length+')'})
+ if(chosen().length||doc.boards.length>1)fields+=select('area','Область',{...Object.fromEntries(doc.boards.map((b,i)=>[b.id,esc((i+1)+' · '+b.title)])),...(chosen().length?{selection:'Выделение ('+chosen().length+')'}:{})})
  const opaque=['jpg','eps','tiff'].includes(f)
- fields+=select('bg','Фон',{original:opaque&&doc.bg==='none'?'Белый':'Как на холсте',...(!opaque?{none:'Прозрачный'}:{}),'#ffffff':'Белый','#000000':'Чёрный'})
+ fields+=select('bg','Фон',{original:opaque&&board(ex.area).bg==='none'?'Белый':'Как на холсте',...(!opaque?{none:'Прозрачный'}:{}),'#ffffff':'Белый','#000000':'Чёрный'})
  if(f==='svg')fields+=select('units','Размеры',{px:'Пиксели',mm:'Миллиметры',fluid:'Адаптивный'})
  else if(f==='ico')fields+=select('icon','Размер',Object.fromEntries([16,32,48,64,128,256].map(n=>[n,n+' × '+n+' px'])))
  else if(o.print){
@@ -1016,6 +1106,7 @@ function exportPanel(){
  $('outName').oninput=reset
  sheet.querySelectorAll('[data-opt]').forEach(el=>el.onchange=()=>{
   const k=el.dataset.opt
+  if(k==='area'&&doc.boards.length>1&&ex.name===doc.title+' — '+board(ex.area).title)ex.name=doc.title+' — '+board(el.value).title
   ex[k]=['icon','dpi','print'].includes(k)?Number(el.value):el.value
   exportPanel()
  })
@@ -1328,9 +1419,9 @@ async function sendExport(share){
 }
 function finishPath(closed){
  if(!draft||draft.ptsRaw.length<(closed?3:2))return toast(closed?'Нужно минимум три точки':'Поставь ещё одну точку')
- const o=fromPoints(tool,draft.ptsRaw,closed,closed?fill:'none',weight,ink)
+ const owner=draft.board,o=fromPoints(tool,draft.ptsRaw,closed,closed?fill:'none',weight,ink)
  draft=null
- change(()=>{doc.items.push(o);if(tool==='pen'){selectIds([o.id]);tool='select'}})
+ change(()=>{put(o,owner);if(tool==='pen'){selectIds([o.id]);tool='select'}})
 }
 function choose(k){
  if(draft){toast('Заверши или отмени контур');return}
@@ -1369,11 +1460,19 @@ function run(action){
  case 'projects':return projects()
  case 'new':return canvasPanel(true)
  case 'canvas':return canvasPanel(false)
+ case 'rename':return openPanel('rename','Имя проекта','<input id="projectTitle" aria-label="Имя проекта" maxlength="70" value="'+esc(doc.title)+'">',true)
+ case 'addBoard':return canvasPanel('board')
+ case 'boards':return boardsPanel()
+ case 'overview':fit();focusId=workspace(true);selectIds();return closePanel()
+ case 'focus':return focusBoard(k)
+ case 'editBoard':doc.active=k;return canvasPanel(false)
+ case 'dropBoard':return openPanel('dropBoard','Удалить «'+board(k).title+'»?', '<small>Объекты останутся в рабочей области.</small>'+row(btn('boards','Отмена')+btn('confirmBoard:'+k,'Удалить','','danger')))
+ case 'confirmBoard':return removeBoard(k)
  case 'size':canvasPixels=k.split(',').map(Number);return showCanvasUnits(canvasUnit)
  case 'dimensions':return openSize()
  case 'units':
   if(mode==='canvas'){canvasPixels=parseCanvas();return showCanvasUnits(k)}
-  doc.unit=k;return sizePanel()
+  board().unit=k;return sizePanel()
  case 'nudge':return setDim(dimensions()[sizing.axis]/perUnit(unit())+step*i)
  case 'dimstep':step=i;return sizePanel()
  case 'lock':{
@@ -1397,12 +1496,17 @@ function run(action){
   return exportPanel()
  case 'save':case 'shareFile':return sendExport(a==='shareFile')
  case 'layers':return layers()
- case 'pick':selectIds([doc.items[i].id]);tool='select';if(doc.items[i].hidden)change(()=>doc.items[i].hidden=false);return closePanel()
+ case 'pick':if(doc.items[i].board)doc.active=doc.items[i].board;selectIds([doc.items[i].id]);tool='select';if(doc.items[i].hidden)change(()=>doc.items[i].hidden=false);return closePanel()
  case 'hide':case 'up':case 'down':{
  let sc=sheet.querySelector('.list').scrollTop
  change(()=>{
  if(a==='hide'){doc.items[i].hidden=!doc.items[i].hidden;if(obj()?.hidden)tool='select'}
- else doc.items.splice(i+(a==='up'?1:-1),0,...doc.items.splice(i,1))
+ else{
+  const step=a==='up'?1:-1
+  for(let j=i+step;doc.items[j];j+=step)if(doc.items[j].board===doc.items[i].board){
+   const t=doc.items[j];doc.items[j]=doc.items[i];doc.items[i]=t;break
+  }
+ }
  });layers();sheet.querySelector('.list').scrollTop=sc;return
  }
  case 'copy':return change(()=>{
@@ -1586,7 +1690,11 @@ stage.onpointerdown=e=>{
  }
  const g=gesture={kind:tool,p,start:[x,y],at:pan.slice(),moved:false,beforeIds:[...selectionIds],slop:e.pointerType==='touch'?7:3}
  if(e.target===$('measure')){g.kind='box';g.measure=true;return}
- if(tool==='hand'||(!['select','frame'].includes(tool)&&!hit&&!h&&(x<0||y<0||x>doc.w||y>doc.h))){g.kind='pan';return}
+ if(tool==='hand'){g.kind='pan';return}
+ const owner=under(x,y)
+ if(tool==='select'&&e.target.dataset.board){g.kind='label';g.board=e.target.dataset.board;return}
+ if(!h&&owner&&!hit&&tool==='select')doc.active=owner
+ if(owner&&tool!=='select'&&tool!=='frame'&&tool!=='nodes'&&!draft)doc.active=owner
  if(tool==='frame'){g.kind='box';g.hit=hit;return}
  if(tool==='select'||tool==='nodes'){
  if(h&&obj()){
@@ -1609,10 +1717,10 @@ stage.onpointerdown=e=>{
  }else if(tool==='pen'){
  g.prev=clone(draft)
  if(draft&&draft.ptsRaw.length>=3&&distance(draft.ptsRaw[0],[x,y])*scale<18){g.kind='close';return}
- if(!draft)draft={ptsRaw:[]}
+ if(!draft)draft={ptsRaw:[],board:owner}
  draft.ptsRaw.push([x,y,0,0]);refresh()
- }else if(tool==='pencil'){draft={ptsRaw:[[x,y]]};draw()}
- else if(tool!=='text'){draft=base(tool,x,y,1,1,fill);draw()}
+ }else if(tool==='pencil'){draft={ptsRaw:[[x,y]],board:owner};draw()}
+ else if(tool!=='text'){draft=base(tool,x,y,1,1,fill);draft.board=owner;draw()}
 }
 function moveGesture(p){
  const g=gesture;if(!g)return
@@ -1625,10 +1733,16 @@ function moveGesture(p){
  const actual=screenPt(g.focus)
  pan=pan.map((v,i)=>v+mid[i]-actual[i]);draw();return
  }
+ if(g.kind==='label')return
  if(!g.moved&&distance(p,g.p)<g.slop)return
  if(!g.moved&&g.kind==='move'&&!selectionIds.has(g.hit))selectIds([g.hit])
  g.moved=true
  const [x,y]=toDoc(p),[sx,sy]=g.start,o=obj(),q=g.o
+ if(g.kind==='move'){
+  const dest=under(x,y)
+  for(const [t] of g.targets)t.board=dest
+  if(dest)doc.active=dest
+ }
  if(g.kind==='pan'){pan=p.map((v,i)=>g.at[i]+v-g.p[i])}
  else if(g.kind==='box')marquee(g,p)
  else if(g.kind==='move'&&g.targets.length>1){
@@ -1638,8 +1752,11 @@ function moveGesture(p){
  else if(g.kind==='rotate'&&g.targets)rotateMany(g,x,y)
  else if(g.kind==='move'){
  o.x=rd(q.x+x-sx);o.y=rd(q.y+y-sy);guide=[]
- if(Math.abs(o.x-doc.w/2)*scale<4){o.x=doc.w/2;guide.push('<path d="M'+o.x+' 0V'+doc.h+'" stroke="#fa3880" stroke-width="'+1/scale+'"/>')}
- if(Math.abs(o.y-doc.h/2)*scale<4){o.y=doc.h/2;guide.push('<path d="M0 '+o.y+'H'+doc.w+'" stroke="#fa3880" stroke-width="'+1/scale+'"/>')}
+ if(o.board){
+ const b=board(o.board),cx=b.x+b.w/2,cy=b.y+b.h/2
+ if(Math.abs(o.x-cx)*scale<4){o.x=cx;guide.push('<path d="M'+cx+' '+b.y+'v'+b.h+'" stroke="#fa3880" stroke-width="'+1/scale+'"/>')}
+ if(Math.abs(o.y-cy)*scale<4){o.y=cy;guide.push('<path d="M'+b.x+' '+cy+'h'+b.w+'" stroke="#fa3880" stroke-width="'+1/scale+'"/>')}
+ }
  }else if(g.kind==='rotate'){
  o.a=rd(q.a+angle([x,y],q)-angle([sx,sy],q));if(Math.abs(o.a/45-Math.round(o.a/45))<.055)o.a=Math.round(o.a/45)*45
  }else if(g.kind.startsWith('n')||g.kind==='in'||g.kind==='out'){
@@ -1650,7 +1767,7 @@ function moveGesture(p){
  const pt=draft.ptsRaw.at(-1);pt[2]=x-sx;pt[3]=y-sy
  }else if(g.kind==='pencil'){
  if(distance(draft.ptsRaw.at(-1),[x,y])*scale>=2)draft.ptsRaw.push([x,y])
- }else if(g.kind==='line')draft=fromPoints('line',[[sx,sy],[x,y]],false,'none',weight,ink)
+ }else if(g.kind==='line'){draft=fromPoints('line',[[sx,sy],[x,y]],false,'none',weight,ink);draft.board=under(sx,sy)}
  else if(g.kind!=='text'&&g.kind!=='close')Object.assign(draft,{x:(sx+x)/2,y:(sy+y)/2,w:Math.max(1,Math.abs(x-sx)),h:Math.max(1,Math.abs(y-sy))})
  draw()
 }
@@ -1664,10 +1781,11 @@ stage.onpointerup=e=>{
  if(g.kind==='pinch'&&fingers.size)return
  if(g.kind!=='pinch')moveGesture(position(e))
  gesture=null;guide=[]
+ if(g.kind==='label')return focusBoard(g.board)
  if(g.measure&&!g.moved)return openSize()
  if(g.kind==='box'||g.kind==='move'){
   if(!g.moved){
-   if(g.hit)toggleId(g.hit)
+   if(g.hit){toggleId(g.hit);if(obj()?.board)doc.active=obj().board}
    else selectIds()
   }
   tool='select'
@@ -1689,11 +1807,11 @@ stage.onpointerup=e=>{
  if(!draft)return
  let o=draft
  if(!g.moved){
- const w=Math.min(doc.w,doc.h)*.28
+ const w=Math.min(board().w,board().h)*.28
  if(tool==='line')o=fromPoints('line',[[o.x-w/2,o.y],[o.x+w/2,o.y]],false,'none',weight,ink)
  else{o.w=w;o.h=tool==='rect'?w*.72:w}
  }
- draft=null;tool='select';selectIds([o.id]);change(()=>doc.items.push(o))
+ draft=null;tool='select';selectIds([o.id]);change(()=>put(o,under(...g.start)))
 }
 stage.onpointercancel=stage.onlostpointercapture=e=>{if(gradPointer)return gradientEnd(e,true);if(fingers.has(e.pointerId)){fingers.clear();rollback();refresh()}}
 // A tap opens dimensions. Dragging over the label still draws a marquee.
@@ -1708,5 +1826,6 @@ stage.addEventListener('wheel',e=>{
  const s=screenPt(at);pan=pan.map((v,i)=>v+p[i]-s[i]);draw()
 },{passive:false})
 new ResizeObserver(()=>{draw();if($('num'))syncNumber();if(mode==='dimensions')sizeTicks()}).observe(stage)
+ensureBoards(doc)
 if(!emptyLibrary){migrate();repairFrames();persist()}
 refresh()

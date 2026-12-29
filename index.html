@@ -191,6 +191,11 @@ footer.browsing{
  footer.browsing{bottom:8px}
 }
 @media(max-width:350px){.browsing #sheet>.wrap svg{display:none}}
+#context button[data-act="canvas"]{min-width:0;font-size:13px}
+#context button[data-act="boards"]{gap:4px;padding-inline:5px}
+#sheet [data-act="rename"] svg{display:none}
+#sheet [data-act^="focus:"]{min-width:0}
+#sheet [data-act^="focus:"]+small{font-size:11px}
 </style>
 </head>
 <body>
@@ -204,5 +209,5 @@ footer.browsing{
 <div id="toast" role="status" hidden></div></main>
 <footer><div id="context"></div><nav></nav><section id="sheet" hidden></section></footer>
 </div>
-<script src="studio.js?v=18"></script>
+<script src="studio.js?v=19"></script>
 </body></html>
