@@ -75,8 +75,25 @@ const imageAssets=new Map(),imagePreviews=new Map(),savedAssets=new Set()
 async function previewAsset(id,src){
  if(imagePreviews.has(id))return
  const im=new Image();im.src=src;await im.decode()
- const ratio=Math.min(1,1280/Math.max(im.naturalWidth,im.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.naturalWidth*ratio));c.height=Math.max(1,Math.round(im.naturalHeight*ratio))
- try{c.getContext('2d').drawImage(im,0,0,c.width,c.height);const blob=await new Promise(resolve=>c.toBlob(resolve,'image/webp',.88));if(!blob)throw Error('Preview failed');imagePreviews.set(id,URL.createObjectURL(blob))}finally{c.width=c.height=0}
+ const levels=[],c=document.createElement('canvas'),max=Math.max(im.naturalWidth,im.naturalHeight)
+ try{
+  for(const size of [128,256,512,1280]){
+   const ratio=Math.min(1,size/max);c.width=Math.max(1,Math.round(im.naturalWidth*ratio));c.height=Math.max(1,Math.round(im.naturalHeight*ratio))
+   c.getContext('2d').drawImage(im,0,0,c.width,c.height)
+   const blob=await new Promise(resolve=>c.toBlob(resolve,'image/webp',.88))
+   if(!blob)throw Error('Preview failed')
+   levels.push({size,url:URL.createObjectURL(blob)})
+   if(ratio===1)break
+  }
+  imagePreviews.set(id,levels)
+ }catch(e){for(const p of levels)URL.revokeObjectURL(p.url);throw e}
+ finally{c.width=c.height=0}
+}
+function imagePreview(o){
+ const levels=imagePreviews.get(o.asset)
+ if(!Array.isArray(levels))return levels
+ const size=Math.max(o.w,o.h)*scale*Math.min(2,devicePixelRatio||1)
+ return (levels.find(p=>p.size>=size)||levels.at(-1)).url
 }
 async function prepareImages(d){
  for(const o of d.items||[]){if(o.type!=='image')continue
@@ -271,7 +288,7 @@ function path(points,closed,smooth){
 function coords(o){return o.pts.map(([x,y,a,b])=>[x*o.w,y*o.h,a*o.w,b*o.h])}
 function shape(o,live){
  let {w,h,type}=o,body
- if(type==='image')body='<image width="'+w+'" height="'+h+'" href="'+esc((live?imagePreviews.get(o.asset):imageAssets.get(o.asset))||o.src||'')+'" preserveAspectRatio="none"/>'
+ if(type==='image')body='<image width="'+w+'" height="'+h+'" href="'+esc((live?imagePreview(o):imageAssets.get(o.asset))||o.src||'')+'" preserveAspectRatio="none"/>'
  else if(type==='ellipse')body='<ellipse cx="'+w/2+'" cy="'+h/2+'" rx="'+w/2+'" ry="'+h/2+'"/>'
  else if(type==='rect'&&o.r.every(r=>r===o.r[0])){
   const half=Math.min(w,h)/2,r=clamp(o.r[0],0,half)
@@ -544,7 +561,7 @@ function updateScene(temp,browsing,x,y){
   const pad=(o.sw||0)/2+20/scale,rad=Math.hypot(o.w,o.h)+pad
   const visible=o.x+rad>=left&&o.x-rad<=right&&o.y+rad>=top&&o.y-rad<=bottom
   if(!visible){node.remove();continue}
-  const signature=JSON.stringify(o)+(o.pts&&!o.closed?'@'+scale:'')+(o.type==='image'?'@'+imagePreviews.get(o.asset):'')
+  const signature=JSON.stringify(o)+(o.pts&&!o.closed?'@'+scale:'')+(o.type==='image'?'@'+imagePreview(o):'')
   const html=node._signature===signature?node._markup:shape(o,true)
   node._signature=signature
   if(node._markup!==html){
