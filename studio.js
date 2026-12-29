@@ -195,6 +195,7 @@ function persist(){
 }
 function commit(old){
  if(old&&JSON.stringify(old)!==JSON.stringify(doc)){
+ if(doc.id===demoId){const id=uid();doc.id=id;if(doc.title==='Алтай')doc.title='Алтай · копия';old.id=id;old.title=doc.title}
  historyBack.push(old);if(historyBack.length>60)historyBack.shift();historyNext=[]
  persist()
  }
