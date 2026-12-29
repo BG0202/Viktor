@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id), stage=$('stage'), sheet=$('sheet'), nav=document.querySelector('nav')
 const symbols={
-frame:'M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5M3 11v2m18-2v2M11 3h2m-2 18h2',
+image:'M3 3H21V21H3ZM3 17l6-6 4 4 3-3 5 5M15 7h2',frame:'M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5M3 11v2m18-2v2M11 3h2m-2 18h2',
 undo:'M4 10h11a6 6 0 0 1 0 12h-4M9 5l-5 5 5 5',redo:'M20 10H9a6 6 0 0 0 0 12h4M15 5l5 5-5 5',
 layers:'M2 7l10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5',
 export:'M12 3v12m-5-7 5-5 5 5M4 13v7h16v-7',
@@ -22,7 +22,7 @@ const icon=(k,n=22)=>'<svg width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const btn=(a,t,i='',cls='',label=t)=>'<button data-act="'+a+'" class="'+cls+'" aria-label="'+esc(label)+'" title="'+esc(label)+'">'+(i?icon(i):'')+(t?'<span>'+esc(t)+'</span>':'')+'</button>'
 const row=(s,cl='')=>'<div class="row '+cl+'">'+s+'</div>'
-const names={frame:'Рамка',select:'Выбор',pencil:'Карандаш',pen:'Перо',shapes:'Фигуры',text:'Текст',hand:'Рука',rect:'Прямоугольник',ellipse:'Эллипс',star:'Звезда',triangle:'Треугольник',line:'Линия',nodes:'Узлы'}
+const names={image:'Изображение',frame:'Рамка',select:'Выбор',pencil:'Карандаш',pen:'Перо',shapes:'Фигуры',text:'Текст',hand:'Рука',rect:'Прямоугольник',ellipse:'Эллипс',star:'Звезда',triangle:'Треугольник',line:'Линия',nodes:'Узлы'}
 const palette=['#172549','#324994','#6151ed','#9182ff','#e986cc','#fa4868','#ff673d','#ffbf53','#ffdfab','#fff3dc','#ffffff','#5ccac1','#1e806a','#17171d']
 const clone=o=>JSON.parse(JSON.stringify(o)), clamp=(v,l,h)=>Math.max(l,Math.min(v,h)),rd=v=>Math.round(v*100)/100
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8)
@@ -140,7 +140,7 @@ function hitShapes(){
  return Array.from(stage.querySelectorAll('[data-id]'),group=>{
   const o=byId.get(group.dataset.id),el=group.lastElementChild
   let points
-  if(o.type==='text')points=corners(o)
+  if(o.type==='text'||o.type==='image')points=corners(o)
   else{
    const len=el.getTotalLength(),n=clamp(Math.ceil(len*scale/3),16,3000)
    points=Array.from({length:n+1},(_,i)=>{
@@ -148,7 +148,7 @@ function hitShapes(){
     return world(o,p.x,p.y)
    })
   }
-  if(o.type==='text'||o.fill!=='none'||o.closed)points.push(points[0])
+  if(o.type==='text'||o.type==='image'||o.fill!=='none'||o.closed)points.push(points[0])
   return {o,points}
  })
 }
@@ -253,7 +253,8 @@ function path(points,closed,smooth){
 function coords(o){return o.pts.map(([x,y,a,b])=>[x*o.w,y*o.h,a*o.w,b*o.h])}
 function shape(o,live){
  let {w,h,type}=o,body
- if(type==='ellipse')body='<ellipse cx="'+w/2+'" cy="'+h/2+'" rx="'+w/2+'" ry="'+h/2+'"/>'
+ if(type==='image')body='<image width="'+w+'" height="'+h+'" href="'+esc(o.src)+'" preserveAspectRatio="none"/>'
+ else if(type==='ellipse')body='<ellipse cx="'+w/2+'" cy="'+h/2+'" rx="'+w/2+'" ry="'+h/2+'"/>'
  else if(type==='rect'&&o.r.every(r=>r===o.r[0])){
   const half=Math.min(w,h)/2,r=clamp(o.r[0],0,half)
   body=w===h&&r===half
@@ -736,8 +737,8 @@ function refresh(){
  if(!mode){
  if(tool==='frame')ctx.innerHTML='<span>Обведи объекты по диагонали</span>'+btn('all','Все')
  else if(tool==='select'&&selectionIds.size>1)ctx.innerHTML='<strong>×'+selectionIds.size+'</strong>'+chipBtn('fill',chosen().every(t=>JSON.stringify(t.fill)===JSON.stringify(o.fill))?o.fill:'mixed')+btn('field:o',chosen().every(t=>t.o===o.o)?o.o+'%':'— %','','','Непрозрачность')+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+ico('clear','Снять выделение','close')
- else if(tool==='select'&&o)ctx.innerHTML=btn('props','Свойства','props','active')+chipBtn('fill',o.fill)+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+(o.type==='text'?ico('editText','Изменить текст','text'):o.pts?ico('nodes','Править узлы'):o.type==='rect'?btn('field:r','◜ '+rd(o.r[0]),'','','Скругление'):btn('field:a',o.a+'°'))
- else if(tool==='select')ctx.innerHTML=btn('addBoard','Холст','plus','active')+btn('boards',String(doc.boards.length),'layers','','Холсты')+btn('canvas',sizeText(board()),'props','grow')
+ else if(tool==='select'&&o)ctx.innerHTML=btn('props','Свойства','props','active')+(o.type==='image'?'':chipBtn('fill',o.fill))+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+(o.type==='text'?ico('editText','Изменить текст','text'):o.pts?ico('nodes','Править узлы'):o.type==='rect'?btn('field:r','◜ '+rd(o.r[0]),'','','Скругление'):btn('field:a',o.a+'°'))
+ else if(tool==='select')ctx.innerHTML=btn('addBoard','Холст','plus','active')+btn('boards',String(doc.boards.length),'layers','','Холсты')+btn('canvas',sizeText(board()),'props','grow')+ico('importImages','Импорт изображения','image')
  else if(tool==='nodes')ctx.innerHTML='<span>Тяни узлы</span>'+btn('removePoint','Удалить узел')+ico('tool:select','Готово','ok','primary')
  else if(tool==='pen'&&draft)ctx.innerHTML=ico('abort','Сбросить','close')+btn('openPath','Линия')+btn('closedPath','Замкнуть','','primary')
  else ctx.innerHTML='<span>'+(hints[tool]||names[tool]+' · потяни')+'</span>'+(['pencil','pen','line'].includes(tool)?chipBtn('ink',ink)+btn('field:weight',weight+' px'):tool==='text'||tool==='hand'?'':chipBtn('fill',fill))
@@ -757,7 +758,7 @@ function propertyValue(o,k){
 }
 function properties(){
  let o=obj();if(!o)return closePanel()
- const keys=['w','h','x','y','a',...(o.type==='rect'?['r']:[]),'fill','o','stroke','sw']
+ const keys=['w','h','x','y','a',...(o.type==='rect'?['r']:[]),...(o.type==='image'?['o']:['fill','o','stroke','sw'])]
  openPanel('props',names[o.type],(o.type==='text'?row(btn('editText','Изменить текст','text')):'')+'<div class="grid">'+keys.map(k=>{
  const value=propertyValue(o,k)
  return '<button data-act="field:'+k+'"><small>'+labels[k]+'</small><strong>'+value+'</strong></button>'
@@ -884,14 +885,58 @@ function validateProject(d){
   boards.add(b.id)
  }
  for(const o of d.items){
-  ok(o&&id(o.id)&&!items.has(o.id)&&['rect','ellipse','triangle','star','line','pen','pencil','text'].includes(o.type)&&[o.x,o.y,o.w,o.h,o.a,o.o,o.sw].every(num)&&o.w>0&&o.h>0&&color(o.stroke)&&paint(o.fill)&&Array.isArray(o.r)&&o.r.length===4&&o.r.every(num)&&(!o.board||boards.has(o.board))&&(o.tilt===undefined||num(o.tilt)))
+  ok(o&&id(o.id)&&!items.has(o.id)&&['rect','ellipse','triangle','star','line','pen','pencil','text','image'].includes(o.type)&&[o.x,o.y,o.w,o.h,o.a,o.o,o.sw].every(num)&&o.w>0&&o.h>0&&color(o.stroke)&&paint(o.fill)&&Array.isArray(o.r)&&o.r.length===4&&o.r.every(num)&&(!o.board||boards.has(o.board))&&(o.tilt===undefined||num(o.tilt)))
   if(o.pts!==undefined)ok(Array.isArray(o.pts)&&o.pts.length>0&&o.pts.every(p=>Array.isArray(p)&&p.length===4&&p.every(num)))
   if(['pen','pencil','line'].includes(o.type))ok(o.pts?.length)
+  if(o.type==='image')ok(typeof o.src==='string'&&/^data:image\/(png|jpeg|webp|gif|bmp|avif|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(o.src))
   if(o.type==='text')ok(typeof o.text==='string'&&typeof o.font==='string'&&/^[a-zA-Z0-9 ,_-]+$/.test(o.font))
   items.add(o.id)
  }
  ok(boards.has(d.active))
  return d
+}
+function importImages(){
+ const input=document.createElement('input')
+ input.type='file';input.accept='image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,image/svg+xml,.svg,.bmp,.avif';input.multiple=true
+ input.style.display='none';document.body.append(input)
+ input.addEventListener('cancel',()=>input.remove(),{once:true})
+ const target=doc
+ input.onchange=async()=>{
+  const files=Array.from(input.files);input.remove();if(!files.length)return
+  const imported=[]
+  for(const file of files){
+   try{
+    const ext=file.name.split('.').pop().toLowerCase()
+    const mime=({png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',bmp:'image/bmp',avif:'image/avif',svg:'image/svg+xml'})[ext]
+    if(!mime)throw Error('Формат не поддерживается')
+    const blob=new Blob([file],{type:mime})
+    const url=URL.createObjectURL(blob),im=new Image()
+    try{
+     im.src=url;await im.decode()
+     if(!im.naturalWidth||!im.naturalHeight)throw Error('Пустое изображение')
+     // Normalize SVG and animated GIF to a safe static PNG; preserve other originals.
+     let source=blob
+     if(ext==='svg'||ext==='gif'){
+      checkPixels(im.naturalWidth,im.naturalHeight)
+      const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight
+      try{c.getContext('2d').drawImage(im,0,0);source=await encodeCanvas(c,'image/png')}finally{c.width=c.height=0}
+     }
+     const src=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(source)})
+     imported.push({src,w:im.naturalWidth,h:im.naturalHeight})
+    }finally{URL.revokeObjectURL(url)}
+   }catch{toast('Не удалось открыть '+file.name)}
+  }
+  if(!imported.length)return
+  if(doc!==target)return toast('Проект изменился. Повтори импорт')
+  const b=board(),ids=[]
+  mode='';tool='select'
+  change(()=>{for(const [i,p] of imported.entries()){
+   const scale=Math.min(1,b.w*.8/p.w,b.h*.8/p.h)
+   const o={...base('image',b.x+b.w/2+i*12,b.y+b.h/2+i*12,p.w*scale,p.h*scale,'none'),src:p.src}
+   put(o,b.id);ids.push(o.id)
+  }selectIds(ids)})
+ }
+ input.click()
 }
 function importProject(){
  const input=document.createElement('input')
@@ -1204,7 +1249,7 @@ function exportSpec(options){
  const height=icon?options.icon:Math.max(1,Math.round(area.h*dpi/96))
  let paper=bg==='original'?board(options.area).bg:bg
  if(['jpg','eps','tiff'].includes(fmt)&&paper==='none')paper='#ffffff'
- const flat=print&&(options.render==='flat'||fmt==='eps'&&area.items.some(o=>o.o<100||isGradient(o.fill)&&(!solidGradient(o.fill)||o.type==='text')||o.type==='text'&&o.sw))
+ const flat=print&&(options.render==='flat'||area.items.some(o=>o.type==='image')||fmt==='eps'&&area.items.some(o=>o.o<100||isGradient(o.fill)&&(!solidGradient(o.fill)||o.type==='text')||o.type==='text'&&o.sw))
  return {...options,...area,print,dpi,width,height,paper,flat}
 }
 function solidGradient(fill){
@@ -1372,7 +1417,7 @@ function shade(o){
  return '<< /ShadingType '+(linear?2:3)+' /ColorSpace /DeviceRGB /Coords ['+nums(coords)+'] /Extend [true true] /Function '+fn+' >>'
 }
 function requiresImage(o){
- return o.type==='text'||o.o<100||isGradient(o.fill)&&!solidGradient(o.fill)
+ return o.type==='image'||o.type==='text'||o.o<100||isGradient(o.fill)&&!solidGradient(o.fill)
 }
 async function pdfStream(data,attrs=''){
  let b=new Blob([data])
@@ -1557,7 +1602,7 @@ function finishPath(closed){
 }
 function choose(k){
  if(draft){toast('Заверши или отмени контур');return}
- if(k==='shapes')return openPanel('shapes','Фигуры','<div class="grid">'+['rect','ellipse','triangle','star','line'].map(t=>btn('tool:'+t,names[t],t)).join('')+'</div>')
+ if(k==='shapes')return openPanel('shapes','Фигуры','<div class="grid">'+['rect','ellipse','triangle','star','line'].map(t=>btn('tool:'+t,names[t],t)).join('')+btn('importImages','Изображение','image')+'</div>')
  if(k==='select'&&tool==='select')selectIds()
  if(!['select','nodes','frame'].includes(k))selectIds()
  tool=k;node=-1;closePanel()
@@ -1602,6 +1647,7 @@ function run(action){
  return openPanel('rename','Имя проекта','<input id="projectTitle" aria-label="Имя проекта" maxlength="70" value="'+esc(doc.title)+'">',true)
  }
  case 'projectDelete':projects();return projectAction('removeProject',k)
+ case 'importImages':return importImages()
  case 'importProject':return importProject()
  case 'exportProject':return exportProject()
  case 'new':return canvasPanel(true)
