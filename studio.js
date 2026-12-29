@@ -781,7 +781,7 @@ function draw(anchor=null){
  const W=stage.clientWidth,H=stage.clientHeight,wide=innerWidth>=760
  const browsing=mode==='projects'
  const portraitDock=!mode&&matchMedia('(orientation:portrait)').matches
- const bottom=browsing||portraitDock?Math.ceil(stage.getBoundingClientRect().bottom-nav.parentElement.getBoundingClientRect().top)+8:wide?nav.parentElement.offsetHeight+30:0
+ const bottom=browsing||portraitDock||mode?Math.ceil(stage.getBoundingClientRect().bottom-nav.parentElement.getBoundingClientRect().top)+8:wide?nav.parentElement.offsetHeight+30:0
  const view=workspace(browsing)
  const top=browsing?(innerHeight<=500?0:70):H<300?0:56
  $('toast').style.bottom=portraitDock?bottom+'px':''
@@ -815,6 +815,7 @@ function refresh(){
  const o=obj(),ctx=$('context')
  nav.parentElement.classList.toggle('browsing',mode==='projects')
  nav.parentElement.classList.toggle('dock',!mode)
+ nav.parentElement.classList.toggle('panel',!!mode)
  nav.hidden=ctx.hidden=!!mode;sheet.hidden=!mode
  if(mode==='layers')for(const b of sheet.querySelectorAll('[data-act^="pick:"]'))b.classList.toggle('active',selectionIds.has(doc.items[Number(b.dataset.act.split(':')[1])]?.id))
  nav.innerHTML=['select','frame','pencil','pen','shapes','text','hand'].map(k=>btn('tool:'+k,names[k],k,(k===tool||k==='shapes'&&['rect','ellipse','star','line','triangle'].includes(tool))?'active':'')).join('')
@@ -1789,8 +1790,8 @@ function run(action){
  case 'removeProject':case 'erase':case 'keep':return projectAction(a,k)
  case 'load':return previewProject(k)
  case 'zoom':return openPanel('zoom','Масштаб',row(btn('scale:0.75','−')+btn('fit','Вписать','fit')+btn('scale:1.5','+'),'wrap'))
- case 'scale':zoom=clamp(zoom*i,.15,32);pan=pan.map(p=>p*i);return closePanel()
- case 'fit':fit();return closePanel()
+ case 'scale':zoom=clamp(zoom*i,.15,32);pan=pan.map(p=>p*i);return refresh()
+ case 'fit':fit();return mode==='zoom'?refresh():closePanel()
  case 'export':return beginExport()
  case 'format':
   ex.fmt=k
