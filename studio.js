@@ -615,7 +615,7 @@ function removeBoard(id){
   for(const o of doc.items)if(o.board===id)o.board=null
   doc.active=board().id;selectIds();fit()
  })
- closePanel()
+ boardsPanel()
 }
 const screenPt=([x,y])=>[offset[0]+x*scale,offset[1]+y*scale]
 const dot=([x,y],k,r=6,color='white')=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+color+'" stroke="#6146ec" stroke-width="2"/><circle cx="'+x+'" cy="'+y+'" r="16" fill="transparent" data-h="'+k+'"/>'
@@ -1293,6 +1293,7 @@ function numeric(k){
  syncNumber()
 }
 function finishPanel(ok){
+ if(mode==='dropBoard')return boardsPanel()
  if(mode==='renameLayer'){if(ok){const name=$('layerName').value.trim(),o=doc.items.find(t=>t.id===renameLayerId);if(o)change(()=>{o.name=name})}renameLayerId=null;return layers()}
  if(ok&&mode==='dimensions'&&sheet.querySelector('[aria-invalid=true]')){
   toast('Укажи положительный размер до 50 000 px');return
