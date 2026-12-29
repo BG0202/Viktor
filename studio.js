@@ -159,7 +159,11 @@ function overlay(){
  if(mode==='gradient')return gradientLine()
  if((mode&&mode!=='layers')||draft)return ''
  const g=gesture
- if((g?.kind==='box'||g?.kind==='drawBoard')&&g.box){
+ if(g?.kind==='drawBoard'&&g.box){
+  const [x,y,w,h]=g.box
+  return '<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="#ffffff" stroke="#a18bff" stroke-width="1" pointer-events="none"/>'
+ }
+ if(g?.kind==='box'&&g.box){
   const [x,y,w,h]=g.box
   return chosen().map(outline).join('')+'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" stroke="#6146ec" stroke-width="1.6" stroke-dasharray="6 3" fill="#6146ec" fill-opacity=".12" pointer-events="none"/>'
  }
