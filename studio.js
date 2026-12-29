@@ -515,24 +515,58 @@ function workspace(browsing){
  }
  return {x,y,w:r-x,h:b-y}
 }
-function scene(temp,browsing){
- const buckets=new Map([[null,[]]])
+// Keep SVG nodes alive across frames; update only changed markup and ordering.
+const svgNS='http://www.w3.org/2000/svg'
+let sceneRoot,sceneOverlay,sceneGuide,sceneBoards=new Map(),sceneObjects=new Map()
+function svgNode(tag){return document.createElementNS(svgNS,tag)}
+function setAttr(el,k,v){v=String(v);if(el.getAttribute(k)!==v)el.setAttribute(k,v)}
+function markup(el,value){if(el._markup!==value){el.innerHTML=value;el._markup=value}}
+function orderNodes(parent,nodes){
+ let cursor=parent.firstChild
+ for(const node of nodes){if(node===cursor)cursor=cursor.nextSibling;else parent.insertBefore(node,cursor)}
+ while(cursor){const next=cursor.nextSibling;cursor.remove();cursor=next}
+}
+function updateScene(temp,browsing,x,y){
+ if(!sceneRoot||!sceneRoot.isConnected){
+  stage.innerHTML='<defs><pattern id="checks" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="white"/><path d="M0 0h8v8H0ZM8 8h8v8H8Z" fill="#eeeef4"/></pattern></defs>'
+  sceneRoot=svgNode('g');sceneGuide=svgNode('g');sceneOverlay=svgNode('g');stage.append(sceneRoot,sceneOverlay)
+  sceneBoards=new Map();sceneObjects=new Map()
+ }
+ setAttr(sceneRoot,'transform','translate('+x+' '+y+') scale('+scale+')')
+ const buckets=new Map([[null,[]]]),alive=new Set(),boardAlive=new Set(),ordered=[]
  for(const b of doc.boards)buckets.set(b.id,[])
- for(const o of doc.items)if(!o.hidden)buckets.get(o.board)?.push(shape(o,true))
- if(temp)buckets.get(draft.board)?.push(temp)
- let out=''
+ for(const o of doc.items){
+  if(o.hidden||!buckets.has(o.board))continue
+  alive.add(o.id)
+  let node=sceneObjects.get(o.id)
+  if(!node){node=svgNode('g');sceneObjects.set(o.id,node)}
+  const html=shape(o,true)
+  markup(node,html)
+  buckets.get(o.board).push(node)
+ }
+ for(const [id,node] of sceneObjects)if(!alive.has(id)){node.remove();sceneObjects.delete(id)}
+ if(temp&&buckets.has(draft.board)){const node=svgNode('g');markup(node,temp);buckets.get(draft.board).push(node)}
  for(const [i,b] of doc.boards.entries()){
-  const rect=' x="'+b.x+'" y="'+b.y+'" width="'+b.w+'" height="'+b.h+'"'
-  const clip='paper'+i
-  out+='<clipPath id="'+clip+'"><rect'+rect+'/></clipPath><rect'+rect+' fill="url(#checks)"/><rect'+rect+' fill="'+b.bg+'"/><g clip-path="url(#'+clip+')">'+buckets.get(b.id).join('')+'</g>'
+  boardAlive.add(b.id)
+  let entry=sceneBoards.get(b.id)
+  if(!entry){const root=svgNode('g'),back=svgNode('g'),content=svgNode('g'),label=svgNode('g');root.append(back,content,label);entry={root,back,content,label};sceneBoards.set(b.id,entry)}
+  const rect=' x="'+b.x+'" y="'+b.y+'" width="'+b.w+'" height="'+b.h+'"',clip='paper'+i
+  markup(entry.back,'<clipPath id="'+clip+'"><rect'+rect+'/></clipPath><rect'+rect+' fill="url(#checks)"/><rect'+rect+' fill="'+b.bg+'"/>')
+  setAttr(entry.content,'clip-path','url(#'+clip+')')
+  orderNodes(entry.content,buckets.get(b.id))
+  let label=''
   if(!browsing&&doc.boards.length>1){
    const active=b.id===doc.active,col=active?'#6146ec':'#656782'
-   if(active)out+='<rect'+rect+' fill="none" stroke="'+col+'" stroke-width="'+1.5/scale+'" pointer-events="none"/>'
-   const n=Math.floor(b.w*scale/8),label=n<4?i+1:b.title.length>n?b.title.slice(0,n-1)+'…':b.title
-   out+='<text x="'+b.x+'" y="'+(b.y-7/scale)+'" font-size="'+12/scale+'" font-weight="600" fill="'+col+'" data-board="'+b.id+'">'+esc(String(label))+'</text>'
+   if(active)label+='<rect'+rect+' fill="none" stroke="'+col+'" stroke-width="'+1.5/scale+'" pointer-events="none"/>'
+   const n=Math.floor(b.w*scale/8),title=n<4?i+1:b.title.length>n?b.title.slice(0,n-1)+'…':b.title
+   label+='<text x="'+b.x+'" y="'+(b.y-7/scale)+'" font-size="'+12/scale+'" font-weight="600" fill="'+col+'" data-board="'+b.id+'">'+esc(String(title))+'</text>'
   }
+  markup(entry.label,label);ordered.push(entry.root)
  }
- return out+buckets.get(null).join('')
+ for(const [id,entry] of sceneBoards)if(!boardAlive.has(id)){entry.root.remove();sceneBoards.delete(id)}
+ markup(sceneGuide,guide.join(''))
+ orderNodes(sceneRoot,[...ordered,...buckets.get(null),sceneGuide])
+ markup(sceneOverlay,overlay())
 }
 function boardsPanel(){
  const rows=doc.boards.map((b,i)=>row(btn('focus:'+b.id,(i+1)+' · '+b.title,'','grow '+(b.id===doc.active?'active':''))+'<small>'+display(b.w,b.unit)+' × '+display(b.h,b.unit)+' '+unitText(b.unit)+'</small>'+ico('editBoard:'+b.id,'Параметры холста','props')+(doc.boards.length>1?ico('dropBoard:'+b.id,'Удалить холст','trash','danger'):''))).join('')
@@ -732,7 +766,7 @@ function draw(){
  if(tool==='pen')temp+=points.map(([u,v],i)=>'<circle cx="'+u+'" cy="'+v+'" r="'+(i?4:7)/scale+'" stroke="#6146ec" stroke-width="'+2/scale+'" fill="white"/>').join('')+'<path stroke="#6146ec" stroke-width="'+1.5/scale+'" d="M'+last[0]+' '+last[1]+'l'+last[2]+' '+last[3]+'"/>'
  }else temp=shape(draft,false)
  }
- stage.innerHTML='<defs><pattern id="checks" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="white"/><path d="M0 0h8v8H0ZM8 8h8v8H8Z" fill="#eeeef4"/></pattern></defs><g transform="translate('+x+' '+y+') scale('+scale+')">'+scene(temp,browsing)+guide.join('')+'</g>'+overlay()
+ updateScene(temp,browsing,x,y)
  placeSize(W,H,bottom)
  $('zoom').innerHTML=icon('fit',17)+Math.round(scale*100)+'%'
 }
