@@ -855,10 +855,57 @@ function canvasPanel(fresh){
  showCanvasUnits(canvasUnit)
 }
 function layers(){
- const list=doc.items.map((o,i)=>{
- const prev=doc.items.findLastIndex((t,j)=>j<i&&t.board===o.board),next=doc.items.findIndex((t,j)=>j>i&&t.board===o.board)
- return row(ico('hide:'+i,o.hidden?'Показать':'Скрыть',o.hidden?'hide':'eye')+btn('pick:'+i,(o.board?board(o.board).title:'Вне холстов')+' · '+(o.text||names[o.type]),o.type,'grow '+(selectionIds.has(o.id)?'active':''))+(next>=0?ico('up:'+i,'Выше','up'):'<div style="width:44px"></div>')+(prev>=0?ico('down:'+i,'Ниже','down'):'<div style="width:44px"></div>'))}).reverse()
+ const list=doc.items.map((o,i)=>row(ico('hide:'+i,o.hidden?'Показать':'Скрыть',o.hidden?'hide':'eye')+btn('pick:'+i,(o.board?board(o.board).title:'Вне холстов')+' · '+(o.text||names[o.type]),o.type,'grow '+(selectionIds.has(o.id)?'active':'')),'layer-row')).reverse()
  openPanel('layers','Слои · '+list.length,'<div class="list">'+(list.join('')||'<small>На холсте пока пусто</small>')+'</div>'+row(btn('field:bg','Фон холста')+chip(board().bg)))
+ layerDrag(sheet.querySelector('.list'))
+}
+function layerDrag(list){
+ let d=null,frame=0
+ const rows=()=>Array.from(list.querySelectorAll('.layer-row'))
+ const item=r=>doc.items[Number(r.querySelector('[data-act^="pick:"]').dataset.act.split(':')[1])]
+ function start(target,y){
+  if(d)return
+  const r=target.closest('.layer-row')
+  if(!r||!target.closest('[data-act^="pick:"]'))return
+  d={r,y,last:y,active:false,original:rows(),owner:item(r).board}
+  d.timer=setTimeout(()=>{if(!d)return;d.active=true;d.r.style.opacity='.55';d.r.style.outline='2px solid #6146ec';d.r.style.borderRadius='14px';frame=requestAnimationFrame(tick)},320)
+ }
+ function move(y){
+  if(!d)return
+  d.last=y
+  if(!d.active){if(Math.abs(y-d.y)>8)finish(false);return}
+  const candidates=rows().filter(r=>r!==d.r&&item(r).board===d.owner)
+  const target=candidates.find(r=>y<r.getBoundingClientRect().top+r.offsetHeight/2)
+  const before=rows(),positions=new Map(before.map(r=>[r,r.offsetTop]))
+  if(target)list.insertBefore(d.r,target)
+  else if(candidates.length)candidates.at(-1).after(d.r)
+  for(const r of rows())if(r!==d.r&&positions.get(r)!==r.offsetTop)r.animate([{transform:'translateY('+(positions.get(r)-r.offsetTop)+'px)'},{transform:'translateY(0)'}],{duration:140})
+ }
+ function tick(){
+  if(!d?.active)return
+  const b=list.getBoundingClientRect(),v=d.last<b.top+32?-8:d.last>b.bottom-32?8:0
+  if(v){list.scrollTop+=v;move(d.last)}
+  frame=requestAnimationFrame(tick)
+ }
+ function finish(save){
+  if(!d)return
+  const g=d;d=null;clearTimeout(g.timer);cancelAnimationFrame(frame)
+  if(!g.active)return
+  const sc=list.scrollTop,ordered=rows().filter(r=>item(r).board===g.owner).map(item).reverse()
+  if(save&&rows().some((r,i)=>r!==g.original[i]))change(()=>{let n=0;doc.items=doc.items.map(o=>o.board===g.owner?ordered[n++]:o)})
+  layers();sheet.querySelector('.list').scrollTop=sc
+  const block=e=>{e.preventDefault();e.stopImmediatePropagation()}
+  sheet.addEventListener('click',block,true);setTimeout(()=>sheet.removeEventListener('click',block,true),350)
+ }
+ list.addEventListener('contextmenu',e=>{if(d)e.preventDefault()})
+ list.addEventListener('touchstart',e=>{if(e.touches.length===1)start(e.target,e.touches[0].clientY);else finish(false)},{passive:true})
+ list.addEventListener('touchmove',e=>{if(d?.active)e.preventDefault();if(e.touches.length===1)move(e.touches[0].clientY);else finish(false)},{passive:false})
+ list.addEventListener('touchend',e=>{if(d?.active)e.preventDefault();finish(true)},{passive:false})
+ list.addEventListener('touchcancel',()=>finish(false))
+ list.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'&&e.button===0)start(e.target,e.clientY)})
+ list.addEventListener('pointermove',e=>{if(e.pointerType==='mouse')move(e.clientY)})
+ list.addEventListener('pointerup',e=>{if(e.pointerType==='mouse')finish(true)})
+ list.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')finish(false)})
 }
 function textPanel(pt){
  textPoint=pt
