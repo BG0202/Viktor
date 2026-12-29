@@ -161,6 +161,9 @@ canvas+i{position:absolute;width:18px;height:18px;border:2px solid white;border-
 #outBackup{display:flex;align-items:center;justify-content:center;gap:12px;margin:6px;scroll-margin-bottom:78px}
 #outBackup img{width:80px;height:80px;object-fit:contain;background:var(--soft);-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto}
 #outBackup a{color:var(--accent);padding:14px;font-weight:600;scroll-margin-bottom:78px}
+#sheet .list .row>button[data-act^="load:"]{min-width:0}
+#sheet .list .row>button[data-act^="removeProject:"],#sheet .list .row>button[data-act^="keep:"]{justify-content:center}
+#sheet .list .row>button[data-act^="erase:"]{background:#ffedf1}
 </style>
 </head>
 <body>
@@ -174,5 +177,5 @@ canvas+i{position:absolute;width:18px;height:18px;border:2px solid white;border-
 <div id="toast" role="status" hidden></div></main>
 <footer><div id="context"></div><nav></nav><section id="sheet" hidden></section></footer>
 </div>
-<script src="studio.js?v=16"></script>
+<script src="studio.js?v=17"></script>
 </body></html>

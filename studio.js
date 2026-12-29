@@ -65,9 +65,9 @@ function example(){
  for(let x of [251,749])add(base('rect',x,105,59,4,ink))
  return d
 }
-let doc,library=[],storageOK=true
-try{library=JSON.parse(localStorage.getItem('viktor.projects')||'[]');doc=JSON.parse(localStorage.getItem('viktor:'+library[0]?.id)||'null')}catch{}
-if(!doc)doc=example()
+let doc,library=[],storageOK=true,emptyLibrary=false
+try{const saved=localStorage.getItem('viktor.projects');library=JSON.parse(saved||'[]');emptyLibrary=saved!==null&&!library.length;doc=JSON.parse(localStorage.getItem('viktor:'+library[0]?.id)||'null')}catch{}
+if(!doc)doc=emptyLibrary?empty():example()
 function migrate(){
  if(library.length)return
  try{
@@ -194,8 +194,8 @@ function commit(old){
  refresh()
 }
 function change(fn){let old=clone(doc);fn();commit(old)}
-function switchDoc(d){
- doc=d;repairFrames();selectIds();tool='select';mode='';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();persist();refresh()
+function switchDoc(d,save=true){
+ doc=d;repairFrames();selectIds();tool='select';mode='';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();if(save)persist();refresh()
 }
 function fit(){zoom=1;pan=[0,0]}
 const rotate=([x,y],a)=>{let t=a*Math.PI/180;return [x*Math.cos(t)-y*Math.sin(t),x*Math.sin(t)+y*Math.cos(t)]}
@@ -665,6 +665,7 @@ function properties(){
  return '<button data-act="field:'+k+'"><small>'+labels[k]+'</small><strong>'+value+'</strong></button>'
  }).join('')+'</div>')
 }
+const release=Number(new URL(document.currentScript.src).searchParams.get('v'))
 async function checkRelease(){
  const panel=sheet.querySelector('h3')
  try{
@@ -674,7 +675,7 @@ async function checkRelease(){
   if(!response.ok||!panel.isConnected)return
   const html=await response.text()
   const version=Number(html.match(/studio[.]js[?]v=([0-9]+)/)?.[1])
-  if(version>15&&panel.isConnected&&storageOK){
+  if(version>release&&panel.isConnected&&storageOK){
    const b=document.createElement('button')
    b.className='active';b.textContent='Обновить Виктор'
    b.onclick=()=>{url.searchParams.delete('check');url.searchParams.set('v',version);location.replace(url)}
@@ -682,8 +683,38 @@ async function checkRelease(){
   }
  }catch{}
 }
+function projectRow(p,confirming=false){
+ const name=btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')
+ if(confirming)return name+btn('erase:'+p.id,'Удалить','','danger')+ico('keep:'+p.id,'Отмена','close')
+ return name+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>'+ico('removeProject:'+p.id,'Удалить проект «'+p.title+'»','trash','danger')
+}
+function projectAction(action,id){
+ const p=library.find(p=>p.id===id)
+ if(!p||mode!=='projects')return
+ const list=sheet.querySelector('.list')
+ if(action!=='erase'){
+  for(const [i,item] of library.entries())list.children[i].innerHTML=projectRow(item,action==='removeProject'&&item===p)
+  return
+ }
+ const scroll=list.scrollTop
+ try{
+  const saved=JSON.parse(localStorage.getItem('viktor.projects')||'[]')
+  if(!saved.some(item=>item.id===id))return toast('Список изменился. Обнови страницу')
+  const remaining=saved.filter(item=>item.id!==id)
+  const active=doc.id===id
+  const next=active&&remaining.length?JSON.parse(localStorage.getItem('viktor:'+remaining[0].id)):null
+  if(active&&remaining.length&&!next)throw Error()
+  localStorage.setItem('viktor.projects',JSON.stringify(remaining))
+  try{localStorage.removeItem('viktor:'+id)}
+  catch(e){localStorage.setItem('viktor.projects',JSON.stringify(saved));throw e}
+  library=remaining
+  if(active)switchDoc(next||empty(),false)
+ }catch{return toast('Не удалось удалить проект')}
+ projects()
+ sheet.querySelector('.list').scrollTop=scroll
+}
 function projects(){
- openPanel('projects','Проекты · 0.16',row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+library.map(p=>row(btn('load:'+p.id,p.title,'',p.id===doc.id?'grow active':'grow')+'<small>'+rd(p.w)+' × '+rd(p.h)+' px</small>')).join('')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+(library.map(p=>row(projectRow(p))).join('')||'<small>Пока нет проектов. Начни рисовать на пустом холсте.</small>')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
  checkRelease()
 }
 function canvasPanel(fresh){
@@ -1301,6 +1332,7 @@ function run(action){
  case 'restoreDim':
   for(const [target,old] of sizing.targets)Object.assign(target,clone(old))
   sizing.locked=sizing.group;return sizePanel()
+ case 'removeProject':case 'erase':case 'keep':return projectAction(a,k)
  case 'demo':return switchDoc(example())
  case 'load':return switchDoc(JSON.parse(localStorage.getItem('viktor:'+k)))
  case 'zoom':return openPanel('zoom','Масштаб',row(btn('scale:0.75','−')+btn('fit','Вписать','fit')+btn('scale:1.5','+'),'wrap'))
@@ -1624,4 +1656,5 @@ stage.addEventListener('wheel',e=>{
  const s=screenPt(at);pan=pan.map((v,i)=>v+p[i]-s[i]);draw()
 },{passive:false})
 new ResizeObserver(()=>{draw();if($('num'))syncNumber();if(mode==='dimensions')sizeTicks()}).observe(stage)
-migrate();repairFrames();persist();refresh()
+if(!emptyLibrary){migrate();repairFrames();persist()}
+refresh()
