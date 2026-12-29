@@ -200,13 +200,22 @@ footer.browsing{
 #sheet [data-act="rename"] svg{display:none}
 #sheet [data-act^="focus:"]{min-width:0}
 #sheet [data-act^="focus:"]+small{font-size:11px}
+#accountButton{padding:0;min-width:40px;width:40px}
+#accountButton img{width:30px;height:30px;border-radius:50%;object-fit:cover}
+@media(max-width:440px){#brand{font-size:0;gap:0}header #actions{gap:0}}
+#accountDialog{border:0;border-radius:24px;padding:22px;width:min(340px,calc(100% - 32px));color:var(--ink);box-shadow:var(--shadow)}
+#accountDialog::backdrop{background:#20213966}
+#accountDialog h2{margin:0 0 14px;font-size:22px}
+#accountDialog p{overflow-wrap:anywhere}
+#accountDialog button,#accountDialog a{display:flex;width:100%;justify-content:center;align-items:center;min-height:44px;border-radius:13px;margin-top:8px;text-decoration:none;font-weight:600}
+#accountDialog a{background:#0077ff;color:white}
 </style>
 </head>
 <body>
 <div id="app">
 <header>
 <button id="brand" data-act="projects" aria-label="Виктор — проекты"><svg width="32" height="32" viewBox="0 0 32 32"><path fill="currentColor" d="M1 4h9l7 15L23 4h8L20 28h-7Z"/><circle cx="16.5" cy="23" r="3" fill="#FFB800"/></svg>Виктор</button>
-<div class="grow"></div><div class="row" id="actions"></div>
+<div class="grow"></div><div class="row" id="actions"></div><button id="accountButton" aria-label="Профиль"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg></button>
 </header>
 <main><svg id="stage" xmlns="http://www.w3.org/2000/svg" aria-label="Холст"></svg>
 <button id="measure" data-act="dimensions" hidden></button><div id="status"><button id="file" data-act="projects"><span id="name"></span></button><button id="zoom" data-act="zoom"></button></div>
@@ -214,6 +223,13 @@ footer.browsing{
 <footer><div id="context"></div><nav></nav><section id="sheet" hidden></section></footer>
 </div>
 <script src="studio.js?v=20"></script>
+<dialog id="accountDialog"><h2>Профиль</h2><p id="accountName">Проверяем аккаунт…</p><a id="accountLogin" href="/auth/vk/login" hidden>Войти через VK ID</a><button id="accountLogout" class="danger" hidden>Выйти</button><button id="accountClose">Закрыть</button></dialog>
+<script>
+(()=>{const b=document.getElementById('accountButton'),d=document.getElementById('accountDialog'),n=document.getElementById('accountName'),l=document.getElementById('accountLogin'),o=document.getElementById('accountLogout'),icon=b.innerHTML;
+async function refresh(){try{const r=await fetch('/auth/me',{cache:'no-store'});if(!r.ok)throw Error();const {user}=await r.json();n.textContent=user?user.name:'Войдите в свой аккаунт';l.hidden=!!user;o.hidden=!user;b.innerHTML=icon;if(user&&user.avatar){const img=document.createElement('img');img.src=user.avatar;img.alt='';img.onerror=()=>{b.innerHTML=icon};b.replaceChildren(img)}}catch{n.textContent='Не удалось проверить профиль';l.hidden=false;o.hidden=true}}
+b.addEventListener('click',()=>{d.showModal();refresh()});document.getElementById('accountClose').onclick=()=>d.close();o.onclick=async()=>{try{const r=await fetch('/auth/logout',{method:'POST'});if(!r.ok)throw Error();location.reload()}catch{n.textContent='Выход пока недоступен'}};refresh();
+})();
+</script>
 </body></html>
 
 <!-- Viktor webhook deployment verified after secret rotation test -->
