@@ -157,7 +157,7 @@ function outline(o){
 }
 function overlay(){
  if(mode==='gradient')return gradientLine()
- if(mode||draft)return ''
+ if((mode&&mode!=='layers')||draft)return ''
  const g=gesture
  if(g?.kind==='box'&&g.box){
   const [x,y,w,h]=g.box
@@ -1793,7 +1793,7 @@ function run(action){
  case 'collapseLayers':if(layerCollapsed.has(k))layerCollapsed.delete(k);else layerCollapsed.add(k);return layers()
  case 'lockLayer':{const sc=sheet.querySelector('.list').scrollTop;change(()=>{doc.items[i].locked=!doc.items[i].locked;selectIds(selectionIds);tool='select'});layers();sheet.querySelector('.list').scrollTop=sc;return}
  case 'renameLayer':renameLayerId=doc.items[i].id;return openPanel('renameLayer','Название слоя','<input id="layerName" maxlength="100" value="'+esc(doc.items[i].name||doc.items[i].text||names[doc.items[i].type])+'">',true)
- case 'pick':if(doc.items[i].locked)return toast('Слой заблокирован');if(doc.items[i].board)doc.active=doc.items[i].board;selectIds([doc.items[i].id]);tool='select';if(doc.items[i].hidden)change(()=>doc.items[i].hidden=false);return closePanel()
+ case 'pick':{if(doc.items[i].locked)return toast('Слой заблокирован');const sc=sheet.querySelector('.list').scrollTop;if(doc.items[i].board)doc.active=doc.items[i].board;selectIds([doc.items[i].id]);tool='select';if(doc.items[i].hidden)change(()=>doc.items[i].hidden=false);layers();sheet.querySelector('.list').scrollTop=sc;return}
  case 'hide':case 'up':case 'down':{
  let sc=sheet.querySelector('.list').scrollTop
  change(()=>{
