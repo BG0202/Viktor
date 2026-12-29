@@ -194,8 +194,8 @@ function commit(old){
  refresh()
 }
 function change(fn){let old=clone(doc);fn();commit(old)}
-function switchDoc(d,save=true){
- doc=d;repairFrames();selectIds();tool='select';mode='';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();if(save)persist();refresh()
+function switchDoc(d,save=true,preview=false){
+ doc=d;repairFrames();selectIds();tool='select';mode=preview?'projects':'';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();if(save)persist();refresh()
 }
 function fit(){zoom=1;pan=[0,0]}
 const rotate=([x,y],a)=>{let t=a*Math.PI/180;return [x*Math.cos(t)-y*Math.sin(t),x*Math.sin(t)+y*Math.cos(t)]}
@@ -601,12 +601,13 @@ function selection(o){
 }
 function draw(){
  const W=stage.clientWidth,H=stage.clientHeight,wide=innerWidth>=760
+ const browsing=mode==='projects'
  const portraitDock=!mode&&matchMedia('(orientation:portrait)').matches
- const bottom=portraitDock?Math.ceil(stage.getBoundingClientRect().bottom-nav.parentElement.getBoundingClientRect().top)+8:wide?nav.parentElement.offsetHeight+30:0
- const top=H<300?0:56
+ const bottom=browsing||portraitDock?Math.ceil(stage.getBoundingClientRect().bottom-nav.parentElement.getBoundingClientRect().top)+8:wide?nav.parentElement.offsetHeight+30:0
+ const top=browsing?(innerHeight<=500?0:70):H<300?0:56
  $('toast').style.bottom=portraitDock?bottom+'px':''
- scale=Math.max(.001,Math.min((W-(wide?110:32))/doc.w,Math.max(60,H-top-bottom-36)/doc.h))*zoom
- offset=[(W-doc.w*scale)/2+pan[0],(H+top-bottom-doc.h*scale)/2+pan[1]]
+ scale=Math.max(.001,Math.min((W-(wide?110:32))/doc.w,Math.max(browsing?1:60,H-top-bottom-36)/doc.h))*(browsing?1:zoom)
+ offset=[(W-doc.w*scale)/2+(browsing?0:pan[0]),(H+top-bottom-doc.h*scale)/2+(browsing?0:pan[1])]
  const [x,y]=offset
  let temp=''
  if(draft){
@@ -632,6 +633,7 @@ function refresh(){
  $('actions').children[0].disabled=!!mode||(!historyBack.length&&!draft)
  $('actions').children[1].disabled=!!mode||!historyNext.length||!!draft
  const o=obj(),ctx=$('context')
+ nav.parentElement.classList.toggle('browsing',mode==='projects')
  nav.parentElement.classList.toggle('dock',!mode)
  nav.hidden=ctx.hidden=!!mode;sheet.hidden=!mode
  nav.innerHTML=['select','frame','pencil','pen','shapes','text','hand'].map(k=>btn('tool:'+k,names[k],k,(k===tool||k==='shapes'&&['rect','ellipse','star','line','triangle'].includes(tool))?'active':'')).join('')
@@ -679,7 +681,7 @@ async function checkRelease(){
    const b=document.createElement('button')
    b.className='active';b.textContent='Обновить Виктор'
    b.onclick=()=>{url.searchParams.delete('check');url.searchParams.set('v',version);location.replace(url)}
-   panel.parentNode.after(b)
+   if(mode==='projects'){b.textContent='Обновить';panel.after(b)}
   }
  }catch{}
 }
@@ -693,7 +695,10 @@ function projectAction(action,id){
  if(!p||mode!=='projects')return
  const list=sheet.querySelector('.list')
  if(action!=='erase'){
-  for(const [i,item] of library.entries())list.children[i].innerHTML=projectRow(item,action==='removeProject'&&item===p)
+  for(const button of list.querySelectorAll('[data-act^="load:"]')){
+   const item=library.find(t=>t.id===button.dataset.act.slice(5))
+   if(item)button.parentNode.innerHTML=projectRow(item,action==='removeProject'&&item===p)
+  }
   return
  }
  const scroll=list.scrollTop
@@ -713,8 +718,54 @@ function projectAction(action,id){
  projects()
  sheet.querySelector('.list').scrollTop=scroll
 }
+function previewProject(id){
+ if(mode!=='projects')return
+ if(id!==doc.id){
+  if(!storageOK)return toast('Сначала сохрани текущий проект')
+  let next
+  try{next=JSON.parse(localStorage.getItem('viktor:'+id))}catch{}
+  if(!next||next.id!==id)return toast('Не удалось открыть проект')
+  switchDoc(next,true,true)
+ }
+ // Keep the displayed order and scroll position even as recent projects change.
+ projectAction('keep',id)
+}
+let projectHeight
+function projectGrip(){
+ const header=sheet.firstElementChild
+ const grip=document.createElement('button')
+ grip.className='grip'
+ grip.setAttribute('aria-label','Изменить высоту панели')
+ header.append(grip)
+ let drag
+ const setHeight=h=>{
+  sheet.style.setProperty('--projects-height',h+'px')
+  projectHeight=sheet.offsetHeight
+  sheet.style.setProperty('--projects-height',projectHeight+'px')
+  draw()
+ }
+ if(projectHeight)setHeight(projectHeight)
+ header.onpointerdown=e=>{
+  if(e.target.closest('[data-act]')||drag||e.button!==0)return
+  drag={id:e.pointerId,y:e.clientY,h:sheet.offsetHeight}
+  header.setPointerCapture(e.pointerId)
+ }
+ header.onpointermove=e=>{
+  if(drag?.id===e.pointerId)setHeight(drag.h+drag.y-e.clientY)
+ }
+ header.onpointerup=e=>{
+  if(drag?.id!==e.pointerId)return
+  const delta=e.clientY-drag.y
+  const dismiss=delta>0&&drag.h-delta<sheet.offsetHeight-44
+  drag=null
+  if(dismiss)closePanel()
+ }
+ header.onlostpointercapture=header.onpointercancel=()=>{drag=null}
+ grip.onclick=e=>{if(!e.detail)setHeight(sheet.offsetHeight>innerHeight*.41?180:innerHeight*.58)}
+}
 function projects(){
  openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый','plus','primary')+btn('canvas','Холст','props')+btn('demo','Пример'),'wrap')+'<div class="list">'+(library.map(p=>row(projectRow(p))).join('')||'<small>Пока нет проектов. Начни рисовать на пустом холсте.</small>')+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ projectGrip()
  checkRelease()
 }
 function canvasPanel(fresh){
@@ -1334,7 +1385,7 @@ function run(action){
   sizing.locked=sizing.group;return sizePanel()
  case 'removeProject':case 'erase':case 'keep':return projectAction(a,k)
  case 'demo':return switchDoc(example())
- case 'load':return switchDoc(JSON.parse(localStorage.getItem('viktor:'+k)))
+ case 'load':return previewProject(k)
  case 'zoom':return openPanel('zoom','Масштаб',row(btn('scale:0.75','−')+btn('fit','Вписать','fit')+btn('scale:1.5','+'),'wrap'))
  case 'scale':zoom=clamp(zoom*i,.15,32);pan=pan.map(p=>p*i);return closePanel()
  case 'fit':fit();return closePanel()
@@ -1516,6 +1567,7 @@ function rollback(){
  gesture=null;guide=[]
 }
 stage.onpointerdown=e=>{
+ if(mode==='projects')return
  if(mode==='gradient')return gradientStart(e)
  if(mode){
   if(!['layers','shapes','props','export','zoom','projects'].includes(mode))return
@@ -1650,7 +1702,7 @@ $('measure').onpointermove=stage.onpointermove
 $('measure').onpointerup=stage.onpointerup
 $('measure').onpointercancel=stage.onpointercancel
 stage.addEventListener('wheel',e=>{
- e.preventDefault();if(gesture)return
+ e.preventDefault();if(gesture||mode==='projects')return
  let p=position(e),at=toDoc(p)
  zoom=clamp(zoom*Math.exp(-e.deltaY*.002),.15,32);draw()
  const s=screenPt(at);pan=pan.map((v,i)=>v+p[i]-s[i]);draw()

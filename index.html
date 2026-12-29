@@ -164,6 +164,33 @@ canvas+i{position:absolute;width:18px;height:18px;border:2px solid white;border-
 #sheet .list .row>button[data-act^="load:"]{min-width:0}
 #sheet .list .row>button[data-act^="removeProject:"],#sheet .list .row>button[data-act^="keep:"]{justify-content:center}
 #sheet .list .row>button[data-act^="erase:"]{background:#ffedf1}
+
+footer.browsing{
+ position:absolute;bottom:12px;left:50%;transform:translateX(-50%);width:min(560px,100% - 24px);
+ border-radius:24px;box-shadow:var(--shadow);padding:0;overflow:hidden
+}
+.browsing #sheet{
+ --min-projects:190px;height:var(--projects-height,clamp(216px,37dvh,350px));
+ max-height:min(58dvh,100dvh - var(--bar-height) - 205px);min-height:var(--min-projects);
+ display:flex;flex-direction:column;overflow:hidden;padding:0 10px 10px
+}
+.browsing #sheet>.row:first-child{position:relative;touch-action:none;flex:none;padding-top:16px;cursor:ns-resize}
+.browsing #sheet .grip{position:absolute;inset:0 25% auto;width:50%;min-height:22px;background:transparent;touch-action:none;cursor:ns-resize}
+.grip:before{content:"";width:42px;height:5px;border-radius:4px;background:#d3d3de}
+.browsing #sheet>.wrap{flex:none;flex-wrap:nowrap;gap:5px}
+.browsing #sheet>.wrap button{padding-inline:6px;gap:4px;font-size:14px}
+.browsing .list{max-height:none;min-height:0;flex:1;overscroll-behavior:contain;touch-action:pan-y}
+.browsing .list small{font-size:12px;white-space:nowrap}
+.browsing #sheet>small{font-size:12px;padding:4px 5px 0}
+#app:has(.browsing) #zoom{pointer-events:none}
+@media(max-height:500px){
+ #app:has(.browsing) #status,.browsing #sheet>small{display:none}
+ .browsing #sheet{--min-projects:160px;max-height:min(58dvh,100dvh - var(--bar-height) - 110px);padding-bottom:6px}
+ .browsing #sheet>.row:first-child{padding-top:10px}
+ .browsing #sheet>.row{margin-bottom:4px}
+ footer.browsing{bottom:8px}
+}
+@media(max-width:350px){.browsing #sheet>.wrap svg{display:none}}
 </style>
 </head>
 <body>
@@ -177,5 +204,5 @@ canvas+i{position:absolute;width:18px;height:18px;border:2px solid white;border-
 <div id="toast" role="status" hidden></div></main>
 <footer><div id="context"></div><nav></nav><section id="sheet" hidden></section></footer>
 </div>
-<script src="studio.js?v=17"></script>
+<script src="studio.js?v=18"></script>
 </body></html>
