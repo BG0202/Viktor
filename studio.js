@@ -534,14 +534,27 @@ function updateScene(temp,browsing,x,y){
  }
  setAttr(sceneRoot,'transform','translate('+x+' '+y+') scale('+scale+')')
  const buckets=new Map([[null,[]]]),alive=new Set(),boardAlive=new Set(),ordered=[]
+ const margin=96,left=(-x-margin)/scale,top=(-y-margin)/scale,right=(stage.clientWidth-x+margin)/scale,bottom=(stage.clientHeight-y+margin)/scale
  for(const b of doc.boards)buckets.set(b.id,[])
  for(const o of doc.items){
   if(o.hidden||!buckets.has(o.board))continue
   alive.add(o.id)
   let node=sceneObjects.get(o.id)
   if(!node){node=svgNode('g');sceneObjects.set(o.id,node)}
-  const html=shape(o,true)
-  markup(node,html)
+  const pad=(o.sw||0)/2+20/scale,rad=Math.hypot(o.w,o.h)+pad
+  const visible=o.x+rad>=left&&o.x-rad<=right&&o.y+rad>=top&&o.y-rad<=bottom
+  if(!visible){node.remove();continue}
+  const signature=JSON.stringify(o)+(o.pts&&!o.closed?'@'+scale:'')+(o.type==='image'?'@'+imagePreviews.get(o.asset):'')
+  const html=node._signature===signature?node._markup:shape(o,true)
+  node._signature=signature
+  if(node._markup!==html){
+   const split=html.indexOf('<g data-id='),close=html.indexOf('>',split),prefix=html.slice(0,split),body=html.slice(close+1)
+   if(split>=0&&node._prefix===prefix&&node._body===body&&node.lastElementChild){
+    const group=node.lastElementChild
+    for(const [_,key,value] of html.slice(split,close).matchAll(/([\w-]+)="([^"]*)"/g))setAttr(group,key,value)
+    node._markup=html
+   }else{markup(node,html);node._prefix=prefix;node._body=body}
+  }
   buckets.get(o.board).push(node)
  }
  for(const [id,node] of sceneObjects)if(!alive.has(id)){node.remove();sceneObjects.delete(id)}
@@ -747,7 +760,7 @@ function selection(o){
  let pts=[[0,0],[w,0],[w,h],[0,h]].map(p=>pt(...p)),top=pt(w/2,0),spin=pt(w/2,-34/scale)
  return '<polygon points="'+pts.join(' ')+'" pointer-events="none" fill="none" stroke="#6747ff" stroke-width="1.6"/><path d="M'+top+'L'+spin+'" stroke="#6747ff"/>'+edges(o,pt)+pts.map((p,i)=>dot(p,i)).join('')+dot(spin,'rotate',7,'#6146ec')
 }
-function draw(){
+function draw(anchor=null){
  const W=stage.clientWidth,H=stage.clientHeight,wide=innerWidth>=760
  const browsing=mode==='projects'
  const portraitDock=!mode&&matchMedia('(orientation:portrait)').matches
@@ -757,6 +770,7 @@ function draw(){
  $('toast').style.bottom=portraitDock?bottom+'px':''
  scale=Math.max(.001,Math.min((W-(wide?110:32))/view.w,Math.max(browsing?1:60,H-top-bottom-36)/view.h))*(browsing?1:zoom)
  offset=[(W-view.w*scale)/2-view.x*scale+(browsing?0:pan[0]),(H+top-bottom-view.h*scale)/2-view.y*scale+(browsing?0:pan[1])]
+ if(anchor){const actual=screenPt(anchor.focus);const delta=anchor.mid.map((v,i)=>v-actual[i]);pan=pan.map((v,i)=>v+delta[i]);offset=offset.map((v,i)=>v+delta[i])}
  const [x,y]=offset
  let temp=''
  if(draft){
@@ -1973,9 +1987,7 @@ function moveGesture(p){
  const [a,b]=fingers.values(),mid=midpoint(a,b)
  zoom=clamp(g.z*distance(a,b)/g.dist,.15,32)
  // Scale around the original document point under the two fingers.
- draw()
- const actual=screenPt(g.focus)
- pan=pan.map((v,i)=>v+mid[i]-actual[i]);draw();return
+ draw({focus:g.focus,mid});return
  }
  if(g.kind==='label')return
  if(!g.moved&&distance(p,g.p)<g.slop)return
