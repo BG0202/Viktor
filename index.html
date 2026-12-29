@@ -217,6 +217,20 @@ footer.browsing{
 @keyframes startup-logo{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
 @keyframes startup-dot{0%,100%{transform:scale(1)}50%{transform:scale(.65)}}
 @media(prefers-reduced-motion:reduce){#startup svg,#startup circle{animation:none}#startup{transition:none}}
+/* Shared floating panel shell, matching the editing dock. */
+footer.panel,footer.browsing{
+ --panel-gap:12px;
+ --panel-radius:clamp(30px,calc(12vw - var(--panel-gap)),42px);
+ position:absolute;left:50%;transform:translateX(-50%);bottom:var(--panel-gap);
+ width:min(560px,calc(100% - 2 * var(--panel-gap)));
+ border-radius:23px 23px var(--panel-radius) var(--panel-radius);
+ box-shadow:var(--shadow);padding:0;overflow:hidden;
+}
+footer.panel #sheet{padding:10px 10px 16px;max-width:none}
+footer.panel.browsing #sheet{padding-top:0}
+footer.panel #sheet:has(#output){padding-bottom:0}
+@media(max-width:375px){footer.panel,footer.browsing{--panel-gap:8px}}
+@media(max-height:500px){footer.panel,footer.browsing{--panel-gap:8px}footer.panel #sheet{padding-bottom:10px}}
 </style>
 </head>
 <body>
@@ -235,7 +249,7 @@ footer.browsing{
 window.finishStartup=()=>{const el=document.getElementById('startup');if(!el)return;requestAnimationFrame(()=>requestAnimationFrame(()=>{el.classList.add('done');setTimeout(()=>el.remove(),300)}))};
 window.addEventListener('error',e=>{if(e.target?.id==='studioScript'){const el=document.getElementById('startup');if(el)el.querySelector('span').textContent='Не удалось загрузить Виктор. Обновите страницу.'}},true);
 </script>
-<script id="studioScript" src="studio.js?v=21"></script>
+<script id="studioScript" src="studio.js?v=22"></script>
 <dialog id="accountDialog"><h2>Профиль</h2><p id="accountName">Проверяем аккаунт…</p><a id="accountLogin" href="/auth/vk/login" hidden>Войти через VK ID</a><button id="accountLogout" class="danger" hidden>Выйти</button><button id="accountClose">Закрыть</button></dialog>
 <script>
 (()=>{const b=document.getElementById('accountButton'),d=document.getElementById('accountDialog'),n=document.getElementById('accountName'),l=document.getElementById('accountLogin'),o=document.getElementById('accountLogout'),icon=b.innerHTML;
