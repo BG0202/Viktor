@@ -763,7 +763,7 @@ function showCanvasUnits(u){
 }
 
 function selection(o){
- if(!o||o.hidden||draft||!['select','nodes'].includes(tool)||mode)return ''
+ if(!o||o.hidden||draft||!['select','nodes'].includes(tool)||(mode&&mode!=='layers'))return ''
  const pt=(x,y)=>screenPt(world(o,x,y)),w=o.w,h=o.h
  if(tool==='nodes'&&o.pts){
  const pts=coords(o)
@@ -816,6 +816,7 @@ function refresh(){
  nav.parentElement.classList.toggle('browsing',mode==='projects')
  nav.parentElement.classList.toggle('dock',!mode)
  nav.hidden=ctx.hidden=!!mode;sheet.hidden=!mode
+ if(mode==='layers')for(const b of sheet.querySelectorAll('[data-act^="pick:"]'))b.classList.toggle('active',selectionIds.has(doc.items[Number(b.dataset.act.split(':')[1])]?.id))
  nav.innerHTML=['select','frame','pencil','pen','shapes','text','hand'].map(k=>btn('tool:'+k,names[k],k,(k===tool||k==='shapes'&&['rect','ellipse','star','line','triangle'].includes(tool))?'active':'')).join('')
  if(!mode){
  if(tool==='frame')ctx.innerHTML='<span>Обведи объекты по диагонали</span>'+btn('all','Все')
@@ -1978,8 +1979,8 @@ function rollback(){
 stage.onpointerdown=e=>{
  if(mode==='projects')return
  if(mode==='gradient')return gradientStart(e)
- if(mode){
-  if(!['layers','shapes','props','export','zoom','projects'].includes(mode))return
+ if(mode&&mode!=='layers'){
+  if(!['shapes','props','export','zoom','projects'].includes(mode))return
   closePanel()
  }
  if(e.pointerType==='mouse'&&e.button!==0)return
@@ -2086,18 +2087,18 @@ stage.onpointerup=e=>{
  if(g.kind==='pinch'&&fingers.size)return
  if(g.kind!=='pinch')moveGesture(position(e))
  gesture=null;guide=[]
- if(g.kind==='label')return focusBoard(g.board)
+ if(g.kind==='label'){if(mode==='layers'){doc.active=g.board;selectIds();return refresh()}return focusBoard(g.board)}
  if(g.measure&&!g.moved)return openSize()
  if(g.kind==='box'||g.kind==='move'){
   if(!g.moved){
-   if(g.hit){toggleId(g.hit);if(obj()?.board)doc.active=obj().board}
+   if(g.hit){if(mode==='layers')selectIds([g.hit]);else toggleId(g.hit);if(obj()?.board)doc.active=obj().board}
    else selectIds()
   }
   tool='select'
   if(g.kind==='box'||!g.moved)return refresh()
  }
  if(g.old){
- if(!g.moved&&g.under){toggleId(g.under);return refresh()}
+ if(!g.moved&&g.under){if(mode==='layers')selectIds([g.under]);else toggleId(g.under);return refresh()}
  if(g.moved&&tool==='nodes')reframe(obj())
  return commit(g.old)
  }
