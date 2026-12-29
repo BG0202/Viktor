@@ -901,7 +901,7 @@ function importProject(){
  input.onchange=async()=>{
   const file=input.files[0];input.remove();if(!file)return
   try{
-   if(file.size>100*1024*1024)throw Error('Файл больше 100 МБ')
+   if(file.size>100*1024*1024&&!window.confirm('Большой проект ('+Math.round(file.size/1024/1024)+' МБ). Открытие может занять время и потребовать много памяти. Продолжить?'))return
    const data=JSON.parse(await file.text())
    if(data?.format!=='viktor'||data.version!==1)throw Error('Формат проекта не поддерживается')
    const d=validateProject(data.project)
