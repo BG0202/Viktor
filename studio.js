@@ -69,6 +69,17 @@ const demoId='builtin-altai'
 function builtinDemo(){const d=example();d.id=demoId;ensureBoards(d);return d}
 const demoProject={id:demoId,title:'Алтай',w:1000,h:1000,count:1}
 let doc,library=[],storageOK=true,emptyLibrary=false
+let localDB, pending=0, failed=false
+const projectCache=new Map()
+function openLocalDB(){return new Promise((resolve,reject)=>{const q=indexedDB.open('viktor-local',1);q.onupgradeneeded=()=>q.result.createObjectStore('data');q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);q.onblocked=()=>reject(Error('Database blocked'))})}
+function dbRead(key){return new Promise((resolve,reject)=>{const q=localDB.transaction('data').objectStore('data').get(key);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)})}
+function dbWrite(entries,remove){return new Promise((resolve,reject)=>{let tx;try{tx=localDB.transaction('data','readwrite',{durability:'strict'})}catch{tx=localDB.transaction('data','readwrite')}const store=tx.objectStore('data');for(const [k,v] of entries)store.put(v,k);if(remove)store.delete(remove);tx.oncomplete=resolve;tx.onabort=tx.onerror=()=>reject(tx.error)})}
+let writeQueue=Promise.resolve()
+function queueWrite(entries,remove){pending++;storageOK=false;const job=writeQueue.then(()=>dbWrite(entries,remove));writeQueue=job.then(()=>{pending--;storageOK=!pending&&!failed},()=>{pending--;failed=true;storageOK=false;toast('Ошибка сохранения. Не закрывай редактор')});return job}
+async function initStorage(){localDB=await openLocalDB();const saved=await dbRead('library');if(saved!==undefined){const loaded=await Promise.all(saved.map(async p=>[p.id,await dbRead('project:'+p.id)]));if(loaded.some(([id,d])=>!d||d.id!==id))throw Error('Missing project');library=saved;for(const [id,d] of loaded)projectCache.set(id,d);doc=clone(projectCache.get(library[0]?.id)||builtinDemo());return}if(!emptyLibrary)migrate();const entries=[];for(const p of library){const d=JSON.parse(localStorage.getItem('viktor:'+p.id));if(!d||d.id!==p.id)throw Error('Missing legacy project');projectCache.set(p.id,d);entries.push(['project:'+p.id,d])}await dbWrite([...entries,['library',library]]);doc=clone(projectCache.get(library[0]?.id)||builtinDemo())}
+function requestDurableStorage(){if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{})}
+window.addEventListener('pointerdown',requestDurableStorage,{once:true})
+window.addEventListener('beforeunload',e=>{if(pending||failed){e.preventDefault();e.returnValue=''}})
 try{const saved=localStorage.getItem('viktor.projects');library=JSON.parse(saved||'[]');emptyLibrary=saved!==null&&!library.length;doc=JSON.parse(localStorage.getItem('viktor:'+library[0]?.id)||'null')}catch{}
 if(!doc)doc=builtinDemo()
 function migrate(){
@@ -187,11 +198,11 @@ let notice
 function toast(t){clearTimeout(notice);$('toast').hidden=false;$('toast').textContent=t;notice=setTimeout(()=>$('toast').hidden=true,2600)}
 function persist(){
  if(doc.id===demoId)return
- try{
- localStorage.setItem('viktor:'+doc.id,JSON.stringify(doc))
+ if(!localDB){storageOK=false;return toast('Локальное хранилище недоступно')}
+ const copy=clone(doc)
  library=[{id:doc.id,title:doc.title,w:board().w,h:board().h,count:doc.boards.length},...library.filter(p=>p.id!==doc.id)]
- localStorage.setItem('viktor.projects',JSON.stringify(library));storageOK=true
- }catch{storageOK=false;toast('Не удалось сохранить на устройстве. Скачай SVG')}
+ projectCache.set(doc.id,copy)
+ queueWrite([['project:'+doc.id,copy],['library',clone(library)]])
 }
 function commit(old){
  if(old&&JSON.stringify(old)!==JSON.stringify(doc)){
@@ -776,7 +787,7 @@ function projectRow(p,confirming=false){
  if(confirming)return name+btn('erase:'+p.id,'Удалить','','danger')+ico('keep:'+p.id,'Отмена','close')
  return name+'<small>'+(p.count>1?'Холсты · '+p.count:rd(p.w)+' × '+rd(p.h)+' px')+'</small>'+ico('removeProject:'+p.id,'Удалить проект «'+p.title+'»','trash','danger')
 }
-function projectAction(action,id){
+async function projectAction(action,id){
  const p=library.find(p=>p.id===id)
  if(mode!=='projects'||(!p&&!(id===demoId&&action==='keep')))return
  const list=sheet.querySelector('.list')
@@ -789,28 +800,27 @@ function projectAction(action,id){
  }
  const scroll=list.scrollTop
  try{
-  const saved=JSON.parse(localStorage.getItem('viktor.projects')||'[]')
-  if(!saved.some(item=>item.id===id))return toast('Список изменился. Обнови страницу')
-  const remaining=saved.filter(item=>item.id!==id)
+  if(pending||failed)return toast('Дождись сохранения проекта')
+  const remaining=library.filter(item=>item.id!==id)
   const active=doc.id===id
-  const next=active&&remaining.length?JSON.parse(localStorage.getItem('viktor:'+remaining[0].id)):null
-  if(active&&remaining.length&&!next)throw Error()
-  localStorage.setItem('viktor.projects',JSON.stringify(remaining))
-  try{localStorage.removeItem('viktor:'+id)}
-  catch(e){localStorage.setItem('viktor.projects',JSON.stringify(saved));throw e}
+  const next=active&&remaining.length?clone(projectCache.get(remaining[0].id)):null
+  await queueWrite([['library',clone(remaining)]],'project:'+id)
+  projectCache.delete(id)
   library=remaining
   if(active)switchDoc(next||builtinDemo(),false)
  }catch{return toast('Не удалось удалить проект')}
  projects()
  sheet.querySelector('.list').scrollTop=scroll
 }
-function previewProject(id){
+async function previewProject(id){
  if(mode!=='projects')return
+ await writeQueue
+ if(failed)return toast('Сначала устрани ошибку сохранения')
  if(id===demoId){switchDoc(builtinDemo(),false,true);projectAction('keep',id);return}
  if(id!==doc.id){
   if(!storageOK)return toast('Сначала сохрани текущий проект')
   let next
-  try{next=id===demoId?builtinDemo():JSON.parse(localStorage.getItem('viktor:'+id))}catch{}
+  try{next=id===demoId?builtinDemo():clone(projectCache.get(id))}catch{}
   if(!next||next.id!==id)return toast('Не удалось открыть проект')
   switchDoc(next,true,true)
  }
@@ -851,7 +861,7 @@ function projectGrip(){
  grip.onclick=e=>{if(!e.detail)setHeight(sheet.offsetHeight>innerHeight*.41?180:innerHeight*.58)}
 }
 function projects(){
- openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый проект','plus','primary')+btn('rename','Имя','props'),'wrap')+'<div class="list">'+([demoProject,...library].map(p=>row(projectRow(p))).join(''))+'</div><small>'+(storageOK?'Хранятся в этом браузере':'Автосохранение недоступно')+'</small>')
+ openPanel('projects','Проекты · 0.'+release,row(btn('new','Новый проект','plus','primary')+btn('rename','Имя','props'),'wrap')+'<div class="list">'+([demoProject,...library].map(p=>row(projectRow(p))).join(''))+'</div><small>'+(storageOK?'Хранятся на устройстве':pending?'Сохранение…':'Автосохранение недоступно')+'</small>')
  projectGrip()
  checkRelease()
 }
@@ -1891,6 +1901,5 @@ stage.addEventListener('wheel',e=>{
  const s=screenPt(at);pan=pan.map((v,i)=>v+p[i]-s[i]);draw()
 },{passive:false})
 new ResizeObserver(()=>{draw();if($('num'))syncNumber();if(mode==='dimensions')sizeTicks()}).observe(stage)
-ensureBoards(doc)
-if(!emptyLibrary)migrate();repairFrames();persist()
-refresh()
+document.body.inert=true
+initStorage().then(()=>{ensureBoards(doc);repairFrames();refresh();document.body.inert=false}).catch(()=>{storageOK=false;failed=true;ensureBoards(doc);refresh();document.body.inert=false;toast('Не удалось открыть локальную базу. Данные не удалены')})
