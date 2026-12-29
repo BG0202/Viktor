@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-title" content="Виктор">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<meta name="theme-color" content="#ffffff">
+<meta name="theme-color" content="#19191f">
 <title>Виктор — векторный редактор</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -231,6 +231,19 @@ footer.panel.browsing #sheet{padding-top:0}
 footer.panel #sheet:has(#output){padding-bottom:0}
 @media(max-width:375px){footer.panel,footer.browsing{--panel-gap:8px}}
 @media(max-height:500px){footer.panel,footer.browsing{--panel-gap:8px}footer.panel #sheet{padding-bottom:10px}}
+/* Dark editor chrome; artwork colors remain untouched. */
+:root{color-scheme:dark;--ink:#eeedf5;--muted:#a5a4b5;--accent:#a18bff;--line:#35343e;--soft:#30303a;--shadow:0 6px 25px #0005,0 1px 4px #0004;--surface:#24242d}
+html,body,#startup{background:#19191f}
+header,footer,#status button,#num,#scrubTip,#sheet:has(#output)>.row,.outActions,#accountDialog{background:var(--surface)}
+main{background:radial-gradient(#41414c .95px,transparent 1px) center/18px 18px,#19191f}
+.active,.active:hover,.dim.current,#sheet .grid button.scrubbing,#context button.scrubbing{background:#40365d;color:#c5b7ff}
+.primary,button.primary:hover{background:#7054df;color:white}
+.danger{color:#ff829b}
+#toast{background:#41414e;color:#fff}
+.grip:before{background:#62616f}
+#sheet .list .row>button[data-act^="erase:"]{background:#4b2937}
+#context i,.chip{border-color:#ffffff30}
+@media(hover:hover){button:not(:disabled):hover{background-color:#40365d;color:#c5b7ff}}
 </style>
 </head>
 <body>
@@ -249,7 +262,7 @@ footer.panel #sheet:has(#output){padding-bottom:0}
 window.finishStartup=()=>{const el=document.getElementById('startup');if(!el)return;requestAnimationFrame(()=>requestAnimationFrame(()=>{el.classList.add('done');setTimeout(()=>el.remove(),300)}))};
 window.addEventListener('error',e=>{if(e.target?.id==='studioScript'){const el=document.getElementById('startup');if(el)el.querySelector('span').textContent='Не удалось загрузить Виктор. Обновите страницу.'}},true);
 </script>
-<script id="studioScript" src="studio.js?v=22"></script>
+<script id="studioScript" src="studio.js?v=23"></script>
 <dialog id="accountDialog"><h2>Профиль</h2><p id="accountName">Проверяем аккаунт…</p><a id="accountLogin" href="/auth/vk/login" hidden>Войти через VK ID</a><button id="accountLogout" class="danger" hidden>Выйти</button><button id="accountClose">Закрыть</button></dialog>
 <script>
 (()=>{const b=document.getElementById('accountButton'),d=document.getElementById('accountDialog'),n=document.getElementById('accountName'),l=document.getElementById('accountLogin'),o=document.getElementById('accountLogout'),icon=b.innerHTML;
