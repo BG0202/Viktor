@@ -862,13 +862,14 @@ function layers(){
 function layerDrag(list){
  let d=null,frame=0
  const rows=()=>Array.from(list.querySelectorAll('.layer-row'))
- const item=r=>doc.items[Number(r.querySelector('[data-act^="pick:"]').dataset.act.split(':')[1])]
+ const initialItems=doc.items.slice()
+ const item=r=>initialItems[Number(r.querySelector('[data-act^="pick:"]').dataset.act.split(':')[1])]
  function start(target,y){
   if(d)return
   const r=target.closest('.layer-row')
   if(!r||!target.closest('[data-act^="pick:"]'))return
   d={r,y,last:y,active:false,original:rows(),owner:item(r).board}
-  d.timer=setTimeout(()=>{if(!d)return;d.active=true;const box=d.r.getBoundingClientRect();d.offset=d.y-box.top;d.ghost=d.r.cloneNode(true);d.ghost.removeAttribute('id');Object.assign(d.ghost.style,{position:'fixed',left:box.left+'px',top:'0',width:box.width+'px',height:box.height+'px',margin:'0',zIndex:'2147483647',pointerEvents:'none',background:getComputedStyle(d.r.querySelector('button')).backgroundColor,borderRadius:'14px',boxShadow:'0 6px 24px #0003',outline:'2px solid #6146ec',willChange:'transform'});document.body.append(d.ghost);d.r.style.opacity='0';frame=requestAnimationFrame(tick)},320)
+  d.timer=setTimeout(()=>{if(!d)return;d.active=true;d.snapshot=clone(doc);const box=d.r.getBoundingClientRect();d.offset=d.y-box.top;d.ghost=d.r.cloneNode(true);d.ghost.removeAttribute('id');Object.assign(d.ghost.style,{position:'fixed',left:box.left+'px',top:'0',width:box.width+'px',height:box.height+'px',margin:'0',zIndex:'2147483647',pointerEvents:'none',background:getComputedStyle(d.r.querySelector('button')).backgroundColor,borderRadius:'14px',boxShadow:'0 6px 24px #0003',outline:'2px solid #6146ec',willChange:'transform'});document.body.append(d.ghost);d.r.style.opacity='0';frame=requestAnimationFrame(tick)},320)
  }
  function move(y){
   if(!d)return
@@ -881,6 +882,10 @@ function layerDrag(list){
   const before=rows(),positions=new Map(before.map(r=>[r,r.offsetTop]))
   if(target){if(d.r.nextElementSibling!==target)list.insertBefore(d.r,target)}
   else if(candidates.length&&candidates.at(-1).nextElementSibling!==d.r)candidates.at(-1).after(d.r)
+  if(rows().some((r,i)=>r!==before[i])){
+   const ordered=rows().filter(r=>item(r).board===d.owner).map(item).reverse();let n=0;
+   doc.items=initialItems.map(o=>o.board===d.owner?ordered[n++]:o);draw()
+  }
   for(const r of rows())if(r!==d.r&&positions.get(r)!==r.offsetTop)r.animate([{transform:'translateY('+(positions.get(r)-r.offsetTop)+'px)'},{transform:'translateY(0)'}],{duration:140})
  }
  function tick(){
@@ -897,9 +902,9 @@ function layerDrag(list){
   const g=d;d=null;clearTimeout(g.timer);cancelAnimationFrame(frame)
   if(!g.active)return
   g.ghost?.remove();
-  if(!list.isConnected)return
-  const sc=list.scrollTop,ordered=rows().filter(r=>item(r).board===g.owner).map(item).reverse()
-  if(save&&rows().some((r,i)=>r!==g.original[i]))change(()=>{let n=0;doc.items=doc.items.map(o=>o.board===g.owner?ordered[n++]:o)})
+  if(!list.isConnected){doc.items=initialItems.slice();draw();return}
+  const sc=list.scrollTop
+  if(save)commit(g.snapshot);else{doc.items=initialItems.slice();draw()}
   layers();sheet.querySelector('.list').scrollTop=sc
   const block=e=>{e.preventDefault();e.stopImmediatePropagation()}
   sheet.addEventListener('click',block,true);setTimeout(()=>sheet.removeEventListener('click',block,true),350)
