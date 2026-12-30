@@ -2121,7 +2121,7 @@ window.addEventListener('blur',()=>{
 })
 document.addEventListener('keydown',e=>{
  if(scrub){if(e.key==='Escape')endScrub(null,true);return}
- if(e.key==='Escape'){if(mode)run('back');else{draft=null;selectIds();choose('select')}return}
+ if(e.key==='Escape'){if(gesture){fingers.clear();rollback();refresh();return}if(mode)run('back');else{draft=null;selectIds();choose('select')}return}
  if(e.target.tagName==='INPUT'){if(e.key==='Enter'){e.target.blur();if($('sheet').querySelector('[data-act=apply]'))run('apply')}return}
  if(mode==='boards'&&boardSelection.size&&['Delete','Backspace'].includes(e.key)){e.preventDefault();return confirmBoards([...boardSelection])}
  if(mode==='boards'&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();boardSelection=new Set(doc.boards.map(b=>b.id));boardAnchor=doc.active;selectIds();selectedBoardId=null;tool='select';return paintBoardSelection()}
@@ -2154,6 +2154,7 @@ const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])
 const midpoint=(a,b)=>a.map((v,i)=>(v+b[i])/2)
 const angle=(p,o)=>Math.atan2(p[1]-o.y,p[0]-o.x)*180/Math.PI
 function rollback(){
+ stopMoveLoop()
  if(gesture?.old)doc=gesture.old
  if(gesture?.beforeIds){selectIds(gesture.beforeIds);selectedBoardId=gesture.beforeBoard||null;if(gesture.beforeActive)doc.active=gesture.beforeActive}
  if(gesture?.kind==='pen'||gesture?.kind==='close')draft=gesture.prev
@@ -2257,7 +2258,7 @@ function moveGesture(p){
   g.moved=true
   if(g.kind==='resizeBoard')resizeBoard(g,p)
   else{
-   const dx=(p[0]-g.p[0])/g.scale,dy=(p[1]-g.p[1])/g.scale
+   const dx=(p[0]-g.p[0]-(g.edgePan?.[0]||0))/g.scale,dy=(p[1]-g.p[1]-(g.edgePan?.[1]||0))/g.scale
    g.target.x=rd(g.original.x+dx);g.target.y=rd(g.original.y+dy)
    for(const [o,x,y] of g.children){o.x=rd(x+dx);o.y=rd(y+dy)}
   }
@@ -2266,7 +2267,7 @@ function moveGesture(p){
  if(g.kind==='moveBoards'){
   if(!g.moved&&distance(p,g.p)<g.slop)return
   g.moved=true
-  const dx=(p[0]-g.p[0])/g.scale,dy=(p[1]-g.p[1])/g.scale
+  const dx=(p[0]-g.p[0]-(g.edgePan?.[0]||0))/g.scale,dy=(p[1]-g.p[1]-(g.edgePan?.[1]||0))/g.scale
   for(const [t,x,y] of g.targets){t.x=rd(x+dx);t.y=rd(y+dy)}
   return draw()
  }
@@ -2309,11 +2310,64 @@ function moveGesture(p){
  else if(g.kind!=='text'&&g.kind!=='close')Object.assign(draft,{x:(sx+x)/2,y:(sy+y)/2,w:Math.max(1,Math.abs(x-sx)),h:Math.max(1,Math.abs(y-sy))})
  draw()
 }
-let moveFrame=0,latestMove=null
-stage.onpointermove=e=>{if(gradPointer)return gradientMove(e);if(fingers.has(e.pointerId)){let p=position(e);fingers.set(e.pointerId,p);latestMove=p;if(!moveFrame)moveFrame=requestAnimationFrame(()=>{moveFrame=0;if(gesture&&latestMove)moveGesture(latestMove)})}}
+// Drag navigation: keep the original grab point under the pointer while the
+// camera moves. Only live object/artboard drags may activate edge scrolling.
+function edgeSpeed(value,low,high){
+ const zone=Math.min(56,(high-low)/4)
+ if(zone<=0)return 0
+ const nearLow=clamp(1-(value-low)/zone,0,1),nearHigh=clamp(1-(high-value)/zone,0,1)
+ return 850*(nearLow*nearLow-nearHigh*nearHigh)
+}
+function dragEdgeVelocity(p){
+ const r=stage.getBoundingClientRect(),dock=nav.parentElement.getBoundingClientRect()
+ const w=stage.clientWidth,h=stage.clientHeight
+ let bottom=h
+ // The mobile dock (and desktop panels) can cover the bottom of the SVG.
+ // Scroll before the pointer disappears behind these controls.
+ if(dock.top<r.bottom&&dock.bottom>r.top&&(matchMedia('(orientation:portrait)').matches||p[0]+r.left>=dock.left&&p[0]+r.left<=dock.right))
+  bottom=clamp(dock.top-r.top,0,h)
+ return [edgeSpeed(p[0],0,w),edgeSpeed(p[1],0,bottom)]
+}
+function edgeDragActive(g){
+ return !!g?.moved&&fingers.size===1&&['move','moveFrame','moveBoards'].includes(g.kind)
+}
+function applyEdgePan(g,delta){
+ pan=pan.map((v,i)=>v+delta[i])
+ // moveGesture reads offset before draw recomputes it; update both now.
+ offset=offset.map((v,i)=>v+delta[i])
+ g.edgePan=(g.edgePan||[0,0]).map((v,i)=>v+delta[i])
+}
+let moveFrame=0,latestMove=null,moveDirty=false,edgeTime=null
+function stopMoveLoop(){
+ if(moveFrame)cancelAnimationFrame(moveFrame)
+ moveFrame=0;latestMove=null;moveDirty=false;edgeTime=null
+}
+function scheduleMove(){if(!moveFrame)moveFrame=requestAnimationFrame(tickMove)}
+function tickMove(time){
+ moveFrame=0
+ const g=gesture,p=latestMove
+ if(!g||!p||!fingers.size){edgeTime=null;moveDirty=false;return}
+ const velocity=edgeDragActive(g)?dragEdgeVelocity(p):[0,0]
+ const dt=edgeTime===null?0:clamp((time-edgeTime)/1000,0,.05)
+ const delta=velocity.map(v=>v*dt),scrolling=delta.some(v=>v!==0)
+ if(scrolling)applyEdgePan(g,delta)
+ if(moveDirty||scrolling)moveGesture(p)
+ moveDirty=false
+ // A stationary pointer at the edge must continue scrolling without
+ // requiring new pointermove events. Stop immediately once it leaves.
+ if(edgeDragActive(gesture)&&dragEdgeVelocity(p).some(v=>v!==0)){
+  edgeTime=time;scheduleMove()
+ }else edgeTime=null
+}
+stage.onpointermove=e=>{
+ if(gradPointer)return gradientMove(e)
+ if(!fingers.has(e.pointerId))return
+ const p=position(e)
+ fingers.set(e.pointerId,p);latestMove=p;moveDirty=true;scheduleMove()
+}
 stage.onpointerup=e=>{
  stage.style.cursor=''
- if(moveFrame){cancelAnimationFrame(moveFrame);moveFrame=0}
+ stopMoveLoop()
  if(gradPointer)return gradientEnd(e)
  if(!fingers.has(e.pointerId))return
  fingers.delete(e.pointerId)
