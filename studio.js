@@ -130,10 +130,17 @@ function migrate(){
 let selected='',tool='select',mode='',historyBack=[],historyNext=[],snapshot=null
 let zoom=1,pan=[0,0],scale=1,offset=[0,0],ink='#172549',weight=9,fill='#6151ed',draft=null,gesture=null,guide=[],node=-1
 // Selection is transient. Only edits to the selected objects enter undo history.
+let selectedBoardId=null,boardDeleteReturn='boards'
 let selectionIds=new Set(),boardSelection=new Set(),boardAnchor=null,boardListScroll=0,boardPress=null
 function selectIds(ids=[]){
  selectionIds=new Set([...ids].filter(id=>!doc.items.find(o=>o.id===id)?.locked))
  selected=Array.from(selectionIds).at(-1)||''
+ if(selectionIds.size)selectedBoardId=null
+}
+function selectedBoard(){return doc.boards.find(b=>b.id===selectedBoardId)}
+function selectBoard(id){
+ if(!doc.boards.some(b=>b.id===id))return
+ selectIds();selectedBoardId=id;doc.active=id;tool='select'
 }
 function toggleId(id){
  const next=new Set(selectionIds)
@@ -168,6 +175,7 @@ function overlay(){
   return chosen().map(outline).join('')+'<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" stroke="#6146ec" stroke-width="1.6" stroke-dasharray="6 3" fill="#6146ec" fill-opacity=".12" pointer-events="none"/>'
  }
  if(tool==='frame')return chosen().map(outline).join('')
+ if(!mode&&tool==='select'&&selectedBoard())return boardHandles(selectedBoard())
  if(selectionIds.size<2)return selection(obj())
  const items=chosen()
  return items.map(outline).join('')+selection(frameFor(items))
@@ -253,7 +261,7 @@ function commit(old){
 }
 function change(fn){let old=clone(doc);fn();commit(old)}
 function switchDoc(d,save=true,preview=false){
- doc=d;ensureBoards(doc);repairFrames();selectIds();clearBoardSelection();tool='select';mode=preview?'projects':'';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();if(save)persist();refresh()
+ doc=d;ensureBoards(doc);repairFrames();selectIds();selectedBoardId=null;clearBoardSelection();tool='select';mode=preview?'projects':'';draft=null;historyNext=[];historyBack=[];snapshot=null;fit();if(save)persist();refresh()
 }
 function fit(){focusId=null;zoom=1;pan=[0,0]}
 const rotate=([x,y],a)=>{let t=a*Math.PI/180;return [x*Math.cos(t)-y*Math.sin(t),x*Math.sin(t)+y*Math.cos(t)]}
@@ -588,11 +596,13 @@ function updateScene(temp,browsing,x,y){
   setAttr(entry.content,'clip-path','url(#'+clip+')')
   orderNodes(entry.content,buckets.get(b.id))
   let label=''
-  if(!browsing&&doc.boards.length>1){
-   const active=boardSelection.size&&['boards','dropBoard'].includes(mode)?boardSelection.has(b.id):b.id===doc.active,col=active?'#6146ec':'#656782'
+  if(!browsing){
+   const active=['boards','dropBoard'].includes(mode)?(boardSelection.size?boardSelection.has(b.id):b.id===doc.active):selectedBoardId===b.id,col=active?'#6146ec':'#656782'
    if(active)label+='<rect'+rect+' fill="none" stroke="'+col+'" stroke-width="'+1.5/scale+'" pointer-events="none"/>'
    const n=Math.floor(b.w*scale/8),title=n<4?i+1:b.title.length>n?b.title.slice(0,n-1)+'…':b.title
-   label+='<text x="'+b.x+'" y="'+(b.y-7/scale)+'" font-size="'+12/scale+'" font-weight="600" fill="'+col+'" data-board="'+b.id+'">'+esc(String(title))+'</text>'
+   const labelWidth=Math.min(b.w,Math.max(44/scale,String(title).length*8/scale+12/scale))
+   label+='<rect x="'+b.x+'" y="'+(b.y-50/scale)+'" width="'+labelWidth+'" height="'+34/scale+'" fill="transparent" data-board="'+b.id+'"/>'
+   label+='<text x="'+b.x+'" y="'+(b.y-22/scale)+'" font-size="'+12/scale+'" font-weight="600" fill="'+col+'" data-board="'+b.id+'">'+esc(String(title))+'</text>'
   }
   markup(entry.label,label);ordered.push(entry.root)
  }
@@ -621,7 +631,7 @@ function paintBoardSelection(){
 function toggleBoard(id,range=false,modifier=false){
  if(!doc.boards.some(b=>b.id===id))return
  const first=!boardSelection.size
- if(first){selectIds();tool='select';boardAnchor=modifier||range?doc.active:id}
+ if(first){selectIds();selectedBoardId=null;tool='select';boardAnchor=modifier||range?doc.active:id}
  if(range){
   const ids=doc.boards.map(b=>b.id),a=ids.indexOf(boardAnchor),b=ids.indexOf(id)
   for(const k of ids.slice(Math.min(a<0?b:a,b),Math.max(a<0?b:a,b)+1))boardSelection.add(k)
@@ -641,15 +651,16 @@ function boardsPanel(){
  paintBoardSelection();$('boardList').scrollTop=boardListScroll
 }
 function focusBoard(id){
- doc.active=id;selectIds();tool='select';fit();focusId=id;persist();closePanel()
+ selectBoard(id);fit();focusId=id;persist();closePanel()
 }
 function confirmBoards(ids){
  const targets=doc.boards.filter(b=>ids.includes(b.id))
  if(!targets.length)return
  if(targets.length>=doc.boards.length)return toast('Оставь хотя бы один холст')
+ boardDeleteReturn=mode==='boards'?'boards':'editor'
  boardListScroll=$('boardList')?.scrollTop||0
  const title=targets.length===1?'Удалить «'+targets[0].title+'»?':'Удалить холсты ('+targets.length+')?'
- openPanel('dropBoard',title,'<small>Объекты останутся в рабочей области.</small>'+row(btn('boards','Отмена')+btn('confirmBoards:'+targets.map(b=>b.id).join(','),'Удалить','','danger')))
+ openPanel('dropBoard',title,'<small>Объекты останутся в рабочей области.</small>'+row(btn('back','Отмена')+btn('confirmBoards:'+targets.map(b=>b.id).join(','),'Удалить','','danger')))
 }
 function removeBoards(ids){
  const targets=new Set(ids.filter(id=>doc.boards.some(b=>b.id===id)))
@@ -657,12 +668,12 @@ function removeBoards(ids){
  change(()=>{
   doc.boards=doc.boards.filter(t=>!targets.has(t.id))
   for(const o of doc.items)if(targets.has(o.board))o.board=null
-  doc.active=board().id;boardSelection.clear();boardAnchor=null;selectIds();fit()
+  doc.active=board().id;boardSelection.clear();boardAnchor=null;selectIds();selectedBoardId=null;fit()
  })
- boardsPanel()
+ if(boardDeleteReturn==='boards')boardsPanel();else closePanel()
 }
-function duplicateBoards(){
- const sources=doc.boards.filter(b=>boardSelection.has(b.id))
+function duplicateBoards(ids=boardSelection){
+ const inList=mode==='boards',sources=doc.boards.filter(b=>ids.has(b.id))
  if(!sources.length)return
  const dx=Math.max(...doc.boards.map(b=>b.x+b.w))+80-Math.min(...sources.map(b=>b.x))
  change(()=>{
@@ -672,10 +683,10 @@ function duplicateBoards(){
   })
   const items=doc.items.filter(o=>map.has(o.board)).map(o=>({...clone(o),id:uid(),board:map.get(o.board),x:o.x+dx}))
   doc.boards.push(...copies);doc.items.push(...items)
-  boardSelection=new Set(copies.map(b=>b.id));boardAnchor=copies.at(-1).id;doc.active=boardAnchor;selectIds();fit()
+  if(inList){boardSelection=new Set(copies.map(b=>b.id));boardAnchor=copies.at(-1).id;doc.active=boardAnchor;selectIds();selectedBoardId=null}else selectBoard(copies.at(-1).id)
+  fit()
  })
- boardsPanel()
- const list=$('boardList');list.scrollTop=list.scrollHeight
+ if(inList){boardsPanel();const list=$('boardList');list.scrollTop=list.scrollHeight}
 }
 const screenPt=([x,y])=>[offset[0]+x*scale,offset[1]+y*scale]
 const dot=([x,y],k,r=6,color='white')=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+color+'" stroke="#6146ec" stroke-width="2"/><circle cx="'+x+'" cy="'+y+'" r="16" fill="transparent" data-h="'+k+'"/>'
@@ -685,7 +696,8 @@ const unitText=u=>u==='mm'?'мм':'px'
 const perUnit=u=>u==='mm'?96/25.4:1
 const display=(n,u=unit())=>String(rd(n/perUnit(u))).replace('.',',')
 const sizeText=o=>display(o.w)+' × '+display(o.h)+' '+unitText(unit())
-const dimensions=()=>selectionIds.size>1?frameFor(chosen()):obj()
+const dimensions=()=>selectedBoard()?boardFrame(selectedBoard()):selectionIds.size>1?frameFor(chosen()):obj()
+const boardFrame=b=>({...b,x:b.x+b.w/2,y:b.y+b.h/2,a:0})
 const readNumber=s=>Number(s.trim().replace(',','.'))
 const units=u=>['px','mm'].map(v=>btn('units:'+v,unitText(v),'',v===u?'active':'')).join('')
 function placeSize(W,H,bottom){
@@ -698,7 +710,7 @@ function placeSize(W,H,bottom){
  let y=low+17
  if(y>limit)y=top-82>=54?top-82:limit
  const spin=screenPt(world(o,o.w/2,-34/scale))
- if(Math.abs(spin[1]-y-22)<33&&Math.abs(spin[0]-cx)<88&&y+40<limit)y+=40
+ if(!selectedBoard()&&Math.abs(spin[1]-y-22)<33&&Math.abs(spin[0]-cx)<88&&y+40<limit)y+=40
  el.textContent=sizeText(o)
  el.style.left=clamp(cx-el.offsetWidth/2,5,W-el.offsetWidth-5)+'px'
  el.style.top=clamp(y,Math.min(54,limit),limit)+'px'
@@ -756,16 +768,22 @@ function scaleSet(targets,[cx,cy],factor){
 }
 let sizing,canvasUnit,canvasPixels
 function openSize(axis='w'){
- backMode=mode;snapshot=clone(doc)
- const items=chosen()
- sizing={axis,locked:items.length>1,group:items.length>1,original:clone(dimensions()),targets:items.map(o=>[o,clone(o)])}
+ backMode=mode;snapshot=clone(doc);oldInk=ink;oldFill=fill;oldWeight=weight
+ const b=selectedBoard(),items=b?[b]:chosen()
+ if(!items.length){snapshot=null;return}
+ sizing={board:!!b,axis,locked:items.length>1,group:items.length>1,original:clone(dimensions()),targets:items.map(o=>[o,clone(o)])}
  step=1
  sizePanel()
 }
 function adjustSize(k,value){
  const {original,targets,group,locked}=sizing
  const n=value*perUnit(unit())
- if(!Number.isFinite(n)||n<.001||n>50000)return false
+ if(!Number.isFinite(n)||n<(sizing.board?16:.001)||n>(sizing.board?4096:50000))return false
+ if(sizing.board){
+  const b=selectedBoard(),other=k==='w'?'h':'w',v=locked?n*sizing.ratio[k]:b[other]
+  if(v<16||v>4096)return false
+  b[k]=n;b[other]=v;return true
+ }
  if(group)scaleSet(targets,[original.x,original.y],n/original[k])
  else{
   const o=obj(),other=k==='w'?'h':'w'
@@ -780,7 +798,7 @@ function sizePanel(){
  const input=k=>'<label class="dim"><small>'+labels[k]+'</small><input inputmode="decimal" id="dim'+k+'" aria-label="'+labels[k]+'" value="'+display(dimensions()[k])+'"></label>'
  const lockIcon=locked?'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3':'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0'
  symbols.lock=lockIcon
- openPanel('dimensions',group?'Размер выделения':'Размеры',
+ openPanel('dimensions',sizing.board?'Размеры холста':group?'Размер выделения':'Размеры',
  row(input('w')+(group?'<span>×</span>':ico('lock','Сохранять пропорции','lock',locked?'active':''))+input('h'))+
  row(btn('nudge:-1','−')+units(unit())+btn('nudge:1','+'),'spread')+
  '<svg id="ruler"></svg>'+row('<small>Шаг</small>'+[.1,1,10].map(s=>btn('dimstep:'+s,String(s).replace('.',','),'',s===step?'active':'')).join('')+btn('restoreDim','Сброс'),'wrap')+
@@ -811,7 +829,7 @@ function setDim(value){
 function sizeTicks(){
  const k=sizing.axis
  for(const a of ['w','h'])$('dim'+a).parentElement.classList.toggle('current',a===k)
- ticks(dimensions()[k]/perUnit(unit()),0,50000/perUnit(unit()))
+ ticks(dimensions()[k]/perUnit(unit()),sizing.board?16/perUnit(unit()):0,(sizing.board?4096:50000)/perUnit(unit()))
 }
 function parseCanvas(){
  return ['cw','ch'].map((key,i)=>{
@@ -825,6 +843,29 @@ function showCanvasUnits(u){
  $('unitBar').innerHTML=units(u)+'<small>96 px = 25,4 мм</small>'
 }
 
+function boardHandles(b){
+ const o=boardFrame(b),pt=(x,y)=>screenPt([b.x+x,b.y+y]),w=b.w,h=b.h
+ const pts=[[0,0],[w,0],[w,h],[0,h]].map(p=>pt(...p))
+ return '<polygon points="'+pts.join(' ')+'" pointer-events="none" fill="none" stroke="#6747ff" stroke-width="1.8"/>'+edges(o,pt).replaceAll('data-h="','data-h="board-')+pts.map((p,i)=>dot(p,'board-'+i,6)).join('')
+}
+// A frame resize changes its boundary, not the scale of its contents.
+function resizeBoard(g,p){
+ const q=g.original,b=g.target,dx=(p[0]-g.p[0])/g.scale,dy=(p[1]-g.p[1])/g.scale
+ const k=g.handle,axes=edgeAxes[k]||[[-1,-1],[1,-1],[1,1],[-1,1]][Number(k)]
+ const [sx,sy]=axes
+ let w=q.w,h=q.h
+ if(sx&&sy){
+  const f=clamp(1+(sx*q.w*dx+sy*q.h*dy)/(q.w*q.w+q.h*q.h),Math.max(16/q.w,16/q.h),Math.min(4096/q.w,4096/q.h))
+  w=q.w*f;h=q.h*f
+ }else{
+  if(sx)w=clamp(q.w+sx*dx,16,4096)
+  if(sy)h=clamp(q.h+sy*dy,16,4096)
+ }
+ b.w=rd(w);b.h=rd(h)
+ b.x=rd(q.x+(sx<0?q.w-b.w:0));b.y=rd(q.y+(sy<0?q.h-b.h:0))
+ // Preserve the local positions of children when the top or left origin moves.
+ for(const [o,x,y] of g.children){o.x=rd(x+b.x-q.x);o.y=rd(y+b.y-q.y)}
+}
 function selection(o){
  if(!o||o.hidden||draft||!['select','nodes'].includes(tool)||(mode&&mode!=='layers'))return ''
  const pt=(x,y)=>screenPt(world(o,x,y)),w=o.w,h=o.h
@@ -845,8 +886,8 @@ function draw(anchor=null){
  const browsing=mode==='projects'
  const portraitDock=!mode&&matchMedia('(orientation:portrait)').matches
  const bottom=browsing||portraitDock||mode?Math.ceil(stage.getBoundingClientRect().bottom-nav.parentElement.getBoundingClientRect().top)+8:wide?nav.parentElement.offsetHeight+30:0
- const view=gesture?.kind==='moveBoards'?gesture.view:workspace(browsing)
- const top=browsing?(innerHeight<=500?0:70):H<300?0:56
+ const view=gesture?.view||workspace(browsing)
+ const top=browsing?(innerHeight<=500?0:70):H<300?32:56
  $('toast').style.bottom=portraitDock?bottom+'px':''
  scale=Math.max(.001,Math.min((W-(wide?110:32))/view.w,Math.max(browsing?1:60,H-top-bottom-36)/view.h))*(browsing?1:zoom)
  offset=[(W-view.w*scale)/2-view.x*scale+(browsing?0:pan[0]),(H+top-bottom-view.h*scale)/2-view.y*scale+(browsing?0:pan[1])]
@@ -870,12 +911,13 @@ const labels={w:'Ширина',h:'Высота',x:'Центр X',y:'Центр Y
 const hints={pen:'Ставь точки, тяни для изгиба',pencil:'Рисуй пальцем',hand:'Перетаскивай холст',text:'Коснись места для текста',nodes:'Тяни узлы',select:'Выбери объект'}
 let canvasValues=null,corner=-1,step=1,backMode='',textPoint,creating=false
 function refresh(){
+ if(selectedBoardId&&!selectedBoard())selectedBoardId=null
  const visibleIds=new Set(doc.items.filter(o=>!o.hidden).map(o=>o.id))
  selectIds([...selectionIds].filter(id=>visibleIds.has(id)))
  $('name').textContent=doc.title;$('file').innerHTML='<span id="name">'+esc(doc.title)+'</span>'+icon('down',16)
  $('actions').children[0].disabled=!!mode&&mode!=='boards'||(!historyBack.length&&!draft)
  $('actions').children[1].disabled=!!mode&&mode!=='boards'||!historyNext.length||!!draft
- const o=obj(),ctx=$('context')
+ const o=obj(),b=selectedBoard(),ctx=$('context')
  nav.parentElement.classList.toggle('browsing',mode==='projects')
  nav.parentElement.classList.toggle('dock',!mode)
  nav.parentElement.classList.toggle('panel',!!mode)
@@ -885,6 +927,7 @@ function refresh(){
  if(!mode){
  if(tool==='drawBoard')ctx.innerHTML='<span>Нарисуй холст</span>'+btn('boardParams','Размеры','props')+ico('tool:select','Отмена','close')
  else if(tool==='frame')ctx.innerHTML='<span>Обведи объекты по диагонали</span>'+btn('all','Все')
+ else if(tool==='select'&&b)ctx.innerHTML=btn('canvas','Свойства','props','active')+chipBtn('bg',b.bg)+ico('copyBoard','Дублировать холст','copy')+ico('deleteBoard','Удалить холст','trash','danger')+ico('clear','Снять выделение','close')
  else if(tool==='select'&&selectionIds.size>1)ctx.innerHTML='<strong>×'+selectionIds.size+'</strong>'+chipBtn('fill',chosen().every(t=>JSON.stringify(t.fill)===JSON.stringify(o.fill))?o.fill:'mixed')+btn('field:o',chosen().every(t=>t.o===o.o)?o.o+'%':'— %','','','Непрозрачность')+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+ico('clear','Снять выделение','close')
  else if(tool==='select'&&o)ctx.innerHTML=btn('props','Свойства','props','active')+(o.type==='image'?'':chipBtn('fill',o.fill))+ico('copy','Дублировать')+ico('trash','Удалить','trash','danger')+(o.type==='text'?ico('editText','Изменить текст','text'):o.pts?ico('nodes','Править узлы'):o.type==='rect'?btn('field:r','◜ '+rd(o.r[0]),'','','Скругление'):btn('field:a',o.a+'°'))
  else if(tool==='select')ctx.innerHTML=btn('addBoard','Холст','plus','active')+btn('boards',String(doc.boards.length),'layers','','Холсты')+btn('canvas',sizeText(board()),'props','grow')+ico('importImages','Импорт изображения','image')
@@ -1353,12 +1396,12 @@ function numeric(k){
  syncNumber()
 }
 function finishPanel(ok){
- if(mode==='dropBoard')return boardsPanel()
+ if(mode==='dropBoard')return boardDeleteReturn==='boards'?boardsPanel():closePanel()
  if(mode==='export'&&ex?.batch?.length){boardSelection=new Set(ex.batch);boardAnchor=ex.batch[0];return boardsPanel()}
  if(mode==='boards'&&boardSelection.size){boardSelection.clear();boardAnchor=null;return paintBoardSelection()}
  if(mode==='renameLayer'){if(ok){const name=$('layerName').value.trim(),o=doc.items.find(t=>t.id===renameLayerId);if(o)change(()=>{o.name=name})}renameLayerId=null;return layers()}
  if(ok&&mode==='dimensions'&&sheet.querySelector('[aria-invalid=true]')){
-  toast('Укажи положительный размер до 50 000 px');return
+  toast(sizing.board?'Размер холста от 16 до 4096 px':'Укажи положительный размер до 50 000 px');return
  }
  if(snapshot){
  let old=snapshot,back=backMode
@@ -1377,9 +1420,9 @@ function finishPanel(ok){
  change(()=>{
   if(creating){
    const b={id:uid(),title,x:Math.max(...doc.boards.map(t=>t.x+t.w))+80,y:0,w,h,bg:'#ffffff',unit:canvasUnit}
-   doc.boards.push(b);doc.active=b.id
-  }else Object.assign(board(),{w,h,title,unit:canvasUnit})
-  selectIds();fit()
+   doc.boards.push(b);selectBoard(b.id)
+  }else{Object.assign(board(),{w,h,title,unit:canvasUnit});selectBoard(doc.active)}
+  if(creating)fit()
  })
  }
  if(ok&&mode==='text'){
@@ -1814,7 +1857,8 @@ function finishPath(closed){
 function choose(k){
  if(draft){toast('Заверши или отмени контур');return}
  if(k==='shapes')return openPanel('shapes','Фигуры','<div class="grid">'+['rect','ellipse','triangle','star','line'].map(t=>btn('tool:'+t,names[t],t)).join('')+btn('importImages','Изображение','image')+'</div>')
- if(k==='select'&&tool==='select')selectIds()
+ if(k==='select'&&tool==='select'){selectIds();selectedBoardId=null}
+ if(k!=='select')selectedBoardId=null
  if(!['select','nodes','frame'].includes(k))selectIds()
  tool=k;node=-1;closePanel()
 }
@@ -1835,14 +1879,14 @@ function run(action){
  }
  }
  switch(a){
- case 'all':selectIds(doc.items.filter(o=>!o.hidden).map(o=>o.id));tool='select';break
- case 'clear':selectIds();break
+ case 'all':selectedBoardId=null;selectIds(doc.items.filter(o=>!o.hidden).map(o=>o.id));tool='select';break
+ case 'clear':selectIds();selectedBoardId=null;break
  case 'tool':return choose(k)
  case 'undo':case 'redo':{
  if(draft){draft.ptsRaw.pop();if(!draft.ptsRaw.length)draft=null;break}
  let undo=a==='undo',from=undo?historyBack:historyNext,to=undo?historyNext:historyBack
  if(!from.length)return
- to.push(doc);doc=from.pop();if((!obj()||obj().hidden)&&tool==='nodes')tool='select';node=-1;persist();if(mode==='boards')return boardsPanel();break
+ to.push(doc);doc=from.pop();if(selectedBoard())doc.active=selectedBoardId;if((!obj()||obj().hidden)&&tool==='nodes')tool='select';node=-1;persist();if(mode==='boards')return boardsPanel();break
  }
  case 'abort':draft=null;break
  case 'openPath':case 'closedPath':return finishPath(a==='closedPath')
@@ -1865,16 +1909,18 @@ function run(action){
  case 'new':return canvasPanel(true)
  case 'canvas':return canvasPanel(false)
  case 'rename':return openPanel('rename','Имя проекта','<input id="projectTitle" aria-label="Имя проекта" maxlength="70" value="'+esc(doc.title)+'">',true)
- case 'addBoard':tool='drawBoard';selectIds();return closePanel()
+ case 'addBoard':tool='drawBoard';selectIds();selectedBoardId=null;return closePanel()
  case 'boardParams':tool='select';return canvasPanel('board')
  case 'boards':return boardsPanel()
- case 'overview':fit();focusId=workspace(true);selectIds();return closePanel()
+ case 'overview':fit();focusId=workspace(true);selectIds();selectedBoardId=null;return closePanel()
  case 'focus':return focusBoard(k)
- case 'editBoard':doc.active=k;return canvasPanel(false)
+ case 'editBoard':selectBoard(k);return canvasPanel(false)
  case 'dropBoard':return confirmBoards([k])
  case 'dropBoards':return confirmBoards([...boardSelection])
  case 'confirmBoards':return removeBoards(k.split(','))
  case 'copyBoards':return duplicateBoards()
+ case 'copyBoard':if(selectedBoard())return duplicateBoards(new Set([selectedBoardId]));return
+ case 'deleteBoard':if(selectedBoard())return confirmBoards([selectedBoardId]);return
  case 'size':canvasPixels=k.split(',').map(Number);return showCanvasUnits(canvasUnit)
  case 'dimensions':return openSize()
  case 'units':
@@ -1962,7 +2008,7 @@ function beginScrub(e){
  if(!b||e.button!==0||e.isPrimary===false&&e.isTrusted)return
  const k=b.dataset.act.slice(6)
  b.setPointerCapture(e.pointerId)
- scrub={b,k,id:e.pointerId,x:e.clientX,y:e.clientY,paint:['fill','stroke','ink'].includes(k)}
+ scrub={b,k,id:e.pointerId,x:e.clientX,y:e.clientY,paint:['fill','stroke','ink','bg'].includes(k)}
 }
 function moveScrub(e){
  const s=scrub
@@ -2078,10 +2124,11 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){if(mode)run('back');else{draft=null;selectIds();choose('select')}return}
  if(e.target.tagName==='INPUT'){if(e.key==='Enter'){e.target.blur();if($('sheet').querySelector('[data-act=apply]'))run('apply')}return}
  if(mode==='boards'&&boardSelection.size&&['Delete','Backspace'].includes(e.key)){e.preventDefault();return confirmBoards([...boardSelection])}
- if(mode==='boards'&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();boardSelection=new Set(doc.boards.map(b=>b.id));boardAnchor=doc.active;selectIds();tool='select';return paintBoardSelection()}
+ if(mode==='boards'&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){e.preventDefault();boardSelection=new Set(doc.boards.map(b=>b.id));boardAnchor=doc.active;selectIds();selectedBoardId=null;tool='select';return paintBoardSelection()}
  if(mode&&mode!=='boards')return
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();run(e.shiftKey?'redo':'undo')}
- if(!mode&&obj()&&tool==='select'&&['Delete','Backspace'].includes(e.key))run('trash')
+ if(!mode&&tool==='select'&&['Delete','Backspace'].includes(e.key)){if(selectedBoard()){e.preventDefault();run('deleteBoard')}else if(obj())run('trash')}
+ if(!mode&&selectedBoard()&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='d'){e.preventDefault();run('copyBoard')}
 })
 function repairFrames(){
  for(const o of doc.items){
@@ -2108,7 +2155,7 @@ const midpoint=(a,b)=>a.map((v,i)=>(v+b[i])/2)
 const angle=(p,o)=>Math.atan2(p[1]-o.y,p[0]-o.x)*180/Math.PI
 function rollback(){
  if(gesture?.old)doc=gesture.old
- if(gesture?.beforeIds)selectIds(gesture.beforeIds)
+ if(gesture?.beforeIds){selectIds(gesture.beforeIds);selectedBoardId=gesture.beforeBoard||null;if(gesture.beforeActive)doc.active=gesture.beforeActive}
  if(gesture?.kind==='pen'||gesture?.kind==='close')draft=gesture.prev
  else if(tool!=='pen')draft=null
  gesture=null;guide=[]
@@ -2120,7 +2167,7 @@ stage.onpointerdown=e=>{
   if(mode==='projects'||mode==='gradient'||gesture)return
   const p=position(e)
   stage.setPointerCapture(e.pointerId);fingers.set(e.pointerId,p)
-  gesture={kind:'pan',p,start:toDoc(p),at:pan.slice(),moved:false,beforeIds:[...selectionIds],slop:0}
+  gesture={kind:'pan',p,start:toDoc(p),at:pan.slice(),moved:false,beforeIds:[...selectionIds],beforeBoard:selectedBoardId,beforeActive:doc.active,slop:0}
   stage.style.cursor='grabbing'
   return
  }
@@ -2149,10 +2196,21 @@ stage.onpointerdown=e=>{
  }
  return
  }
- const g=gesture={kind:tool,p,start:[x,y],at:pan.slice(),moved:false,beforeIds:[...selectionIds],slop:e.pointerType==='touch'?7:3}
+ const g=gesture={kind:tool,p,start:[x,y],at:pan.slice(),moved:false,beforeIds:[...selectionIds],beforeBoard:selectedBoardId,beforeActive:doc.active,slop:e.pointerType==='touch'?7:3}
  if(e.target===$('measure')){g.kind='box';g.measure=true;return}
  if(tool==='hand'){g.kind='pan';return}
  const owner=under(x,y)
+ if(tool==='select'&&mode!=='layers'&&(h?.startsWith('board-')&&selectedBoard()||e.target.dataset.board)){
+  const id=h?.startsWith('board-')?selectedBoardId:e.target.dataset.board
+  const b=doc.boards.find(t=>t.id===id)
+  if(b){
+   g.old=clone(doc);g.view=clone(workspace(false));g.scale=scale
+   g.kind=h?.startsWith('board-')?'resizeBoard':'moveFrame'
+   g.handle=h?.slice(6);g.target=b;g.original=clone(b)
+   g.children=doc.items.filter(o=>o.board===b.id).map(o=>[o,o.x,o.y])
+   selectBoard(id);refresh();return
+  }
+ }
  if(tool==='select'&&e.target.dataset.board){g.kind='label';g.board=e.target.dataset.board;return}
  if(!h&&owner&&!hit&&tool==='select')doc.active=owner
  if(owner&&tool!=='select'&&tool!=='frame'&&tool!=='nodes'&&!draft)doc.active=owner
@@ -2194,6 +2252,17 @@ function moveGesture(p){
  draw({focus:g.focus,mid});return
  }
  if(g.kind==='label')return
+ if(g.kind==='moveFrame'||g.kind==='resizeBoard'){
+  if(!g.moved&&distance(p,g.p)<g.slop)return
+  g.moved=true
+  if(g.kind==='resizeBoard')resizeBoard(g,p)
+  else{
+   const dx=(p[0]-g.p[0])/g.scale,dy=(p[1]-g.p[1])/g.scale
+   g.target.x=rd(g.original.x+dx);g.target.y=rd(g.original.y+dy)
+   for(const [o,x,y] of g.children){o.x=rd(x+dx);o.y=rd(y+dy)}
+  }
+  return draw()
+ }
  if(g.kind==='moveBoards'){
   if(!g.moved&&distance(p,g.p)<g.slop)return
   g.moved=true
@@ -2202,6 +2271,7 @@ function moveGesture(p){
   return draw()
  }
  if(!g.moved&&distance(p,g.p)<g.slop)return
+ if(!g.moved&&g.kind==='box')selectedBoardId=null
  if(!g.moved&&g.kind==='move'&&!selectionIds.has(g.hit))selectIds([g.hit])
  g.moved=true
  const [x,y]=toDoc(p),[sx,sy]=g.start,o=obj(),q=g.o
@@ -2253,19 +2323,20 @@ stage.onpointerup=e=>{
  if(g.kind!=='pinch')moveGesture(position(e))
  gesture=null;guide=[]
  if(g.kind==='moveBoards'){if(!g.moved)return refresh();focusId=g.view;return commit(g.old)}
+ if(g.kind==='moveFrame'||g.kind==='resizeBoard'){if(!g.moved)return refresh();focusId=g.view;return commit(g.old)}
  if(g.kind==='drawBoard'){
   if(!g.moved)return refresh()
   const [x,y]=toDoc(position(e)),[sx,sy]=g.start,w=Math.round(Math.abs(x-sx)),h=Math.round(Math.abs(y-sy))
   if(w<16||h<16||w>4096||h>4096){toast('Размер холста от 16 до 4096 px');return refresh()}
   const b={id:uid(),title:'Холст '+(doc.boards.length+1),x:Math.min(x,sx),y:Math.min(y,sy),w,h,bg:'#ffffff',unit:'px'}
-  tool='select';return change(()=>{doc.boards.push(b);doc.active=b.id;selectIds();fit();focusId=b.id})
+  tool='select';return change(()=>{doc.boards.push(b);selectBoard(b.id);fit();focusId=b.id})
  }
- if(g.kind==='label'){if(mode==='layers'){doc.active=g.board;selectIds();return refresh()}return focusBoard(g.board)}
+ if(g.kind==='label'){if(mode==='layers'){doc.active=g.board;selectIds();selectedBoardId=null;return refresh()}return focusBoard(g.board)}
  if(g.measure&&!g.moved)return openSize()
  if(g.kind==='box'||g.kind==='move'){
   if(!g.moved){
    if(g.hit){if(mode==='layers')selectIds([g.hit]);else toggleId(g.hit);if(obj()?.board)doc.active=obj().board}
-   else selectIds()
+   else{selectIds();selectedBoardId=null}
   }
   tool='select'
   if(g.kind==='box'||!g.moved)return refresh()
