@@ -128,6 +128,8 @@ function migrate(){
  }catch{}
 }
 let selected='',tool='select',mode='',historyBack=[],historyNext=[],snapshot=null
+let snapEnabled=true
+try{snapEnabled=localStorage.getItem('viktor.snap')!=='off'}catch{}
 let zoom=1,pan=[0,0],scale=1,offset=[0,0],ink='#172549',weight=9,fill='#6151ed',draft=null,gesture=null,guide=[],node=-1
 // Selection is transient. Only edits to the selected objects enter undo history.
 let selectedBoardId=null,boardDeleteReturn='boards'
@@ -1862,6 +1864,9 @@ function choose(k){
  if(!['select','nodes','frame'].includes(k))selectIds()
  tool=k;node=-1;closePanel()
 }
+function zoomPanel(){
+ return openPanel('zoom','Масштаб',row(btn('scale:0.75','−')+btn('fit','Вписать','fit')+btn('scale:1.5','+'),'wrap')+row(btn('toggleSnap','Магниты: '+(snapEnabled?'вкл.':'выкл.'),'',snapEnabled?'active grow':'grow')))
+}
 function run(action){
  const [a,k]=action.split(':'),o=obj(),i=Number(k)
  if(gesture||gradPointer)return
@@ -1937,7 +1942,8 @@ function run(action){
   sizing.locked=sizing.group;return sizePanel()
  case 'removeProject':case 'erase':case 'keep':return projectAction(a,k)
  case 'load':return previewProject(k)
- case 'zoom':return openPanel('zoom','Масштаб',row(btn('scale:0.75','−')+btn('fit','Вписать','fit')+btn('scale:1.5','+'),'wrap'))
+ case 'zoom':return zoomPanel()
+ case 'toggleSnap':snapEnabled=!snapEnabled;try{localStorage.setItem('viktor.snap',snapEnabled?'on':'off')}catch{};return zoomPanel()
  case 'scale':zoom=clamp(zoom*i,.15,32);pan=pan.map(p=>p*i);return refresh()
  case 'fit':fit();return mode==='zoom'?refresh():closePanel()
  case 'export':return beginExport()
@@ -2179,7 +2185,7 @@ stage.onpointerdown=e=>{
   const p=position(e),id=e.target.dataset.board||under(...toDoc(p))
   if(!boardSelection.has(id))return
   stage.setPointerCapture(e.pointerId);fingers.set(e.pointerId,p)
-  gesture={kind:'moveBoards',p,slop:e.pointerType==='touch'?7:3,moved:false,view:clone(workspace(false)),scale,old:clone(doc),targets:[...doc.boards.filter(b=>boardSelection.has(b.id)),...doc.items.filter(o=>boardSelection.has(o.board))].map(t=>[t,t.x,t.y])}
+  gesture={kind:'moveBoards',p,noSnap:e.altKey,slop:e.pointerType==='touch'?7:3,moved:false,view:clone(workspace(false)),scale,old:clone(doc),targets:[...doc.boards.filter(b=>boardSelection.has(b.id)),...doc.items.filter(o=>boardSelection.has(o.board))].map(t=>[t,t.x,t.y])}
   return
  }
  if(mode&&mode!=='layers'){
@@ -2197,7 +2203,7 @@ stage.onpointerdown=e=>{
  }
  return
  }
- const g=gesture={kind:tool,p,start:[x,y],at:pan.slice(),moved:false,beforeIds:[...selectionIds],beforeBoard:selectedBoardId,beforeActive:doc.active,slop:e.pointerType==='touch'?7:3}
+ const g=gesture={kind:tool,p,noSnap:e.altKey,start:[x,y],at:pan.slice(),moved:false,beforeIds:[...selectionIds],beforeBoard:selectedBoardId,beforeActive:doc.active,slop:e.pointerType==='touch'?7:3}
  if(e.target===$('measure')){g.kind='box';g.measure=true;return}
  if(tool==='hand'){g.kind='pan';return}
  const owner=under(x,y)
@@ -2243,6 +2249,131 @@ stage.onpointerdown=e=>{
  }else if(tool==='pencil'){draft={ptsRaw:[[x,y]],board:owner};draw()}
  else if(tool!=='text'){draft=base(tool,x,y,1,1,fill);draft.board=owner;draw()}
 }
+// Smart guides use document coordinates, but their capture/release radii
+// are measured in screen pixels so snapping feels the same at every zoom.
+const snapRectForFrame=f=>[f.x-f.w/2,f.y-f.h/2,f.x+f.w/2,f.y+f.h/2]
+const snapRectForBoard=b=>[b.x,b.y,b.x+b.w,b.y+b.h]
+const rectUnion=rs=>[Math.min(...rs.map(r=>r[0])),Math.min(...rs.map(r=>r[1])),Math.max(...rs.map(r=>r[2])),Math.max(...rs.map(r=>r[3]))]
+const rectTranslate=(r,dx,dy)=>r.map((v,i)=>v+(i%2?dy:dx))
+const snapAnchors=(r,a)=>[r[a],(r[a]+r[a+2])/2,r[a+2]]
+function snapCandidates(g,owner,frames){
+ if(!g.snapCache){
+  const excluded=new Set((g.targets||[]).map(([t])=>t.id))
+  if(g.target)excluded.add(g.target.id)
+  if(g.o?.id)excluded.add(g.o.id)
+  const boards=doc.boards.filter(b=>!excluded.has(b.id)).map(b=>({id:'b:'+b.id,owner:b.id,rect:snapRectForBoard(b)}))
+  const byOwner=new Map()
+  for(const item of doc.items){
+   if(item.hidden||excluded.has(item.id)||frames&&item.board)continue
+   let r=snapRectForFrame(frameFor([item]))
+   if(item.board){
+    const b=doc.boards.find(t=>t.id===item.board)
+    if(!b)continue
+    const a=snapRectForBoard(b)
+    r=[Math.max(r[0],a[0]),Math.max(r[1],a[1]),Math.min(r[2],a[2]),Math.min(r[3],a[3])]
+    if(r[0]>r[2]||r[1]>r[3])continue
+   }
+   const owner=item.board??null
+   if(!byOwner.has(owner))byOwner.set(owner,[])
+   byOwner.get(owner).push({id:'o:'+item.id,rect:r})
+  }
+  g.snapCache={boards,byOwner}
+ }
+ if(g.snapScope!==owner){g.snapScope=owner;g.snapHold=[]}
+ const {boards,byOwner}=g.snapCache
+ return [...(frames||!owner?boards:boards.filter(b=>b.owner===owner)),...(byOwner.get(frames?null:owner)||[])]
+}
+function snapAxis(g,rect,targets,a,indices=[0,1,2]){
+ if(!snapEnabled||g.noSnap||!indices.length){if(g.snapHold)g.snapHold[a]=null;return null}
+ const hold=g.snapHold||(g.snapHold=[]),prev=hold[a],source=snapAnchors(rect,a),perp=1-a
+ let best=null,sticky=null
+ for(const target of targets){
+  const r=target.rect
+  const gap=Math.max(0,r[perp]-rect[perp+2],rect[perp]-r[perp])*scale
+  if(gap>Math.max(160,perp?stage.clientHeight:stage.clientWidth))continue
+  const anchors=snapAnchors(r,a)
+  for(const i of indices)for(let j=0;j<3;j++){
+   const delta=anchors[j]-source[i],pixels=Math.abs(delta)*scale
+   const same=prev?.target.id===target.id&&prev.i===i&&prev.j===j
+   if(pixels>(same?11:7))continue
+   const rank=pixels+((i===1)!==(j===1)?0.18:0)+Math.min(gap,1000)*.0001
+   const found={target,i,j,delta,pixels,rank}
+   if(same)sticky=found
+   if(pixels<=7&&(!best||rank<best.rank))best=found
+  }
+ }
+ return hold[a]=sticky||best
+}
+function showSnapGuides(g,rect,hits){
+ guide=[]
+ for(let a=0;a<2;a++){
+  const hit=hits[a]
+  if(!hit)continue
+  const value=snapAnchors(hit.target.rect,a)[hit.j],actual=snapAnchors(rect,a)[hit.i]
+  if(Math.abs(actual-value)>Math.max(.35/scale,.011)){if(g.snapHold)g.snapHold[a]=null;continue}
+  const perp=1-a,r=hit.target.rect,lo=Math.min(rect[perp],r[perp])-6/scale,hi=Math.max(rect[perp+2],r[perp+2])+6/scale
+  const path=a?'M'+lo+' '+value+'H'+hi:'M'+value+' '+lo+'V'+hi
+  guide.push('<path d="'+path+'" stroke="#fa3880" stroke-width="'+1.25/scale+'" fill="none" pointer-events="none"/>')
+ }
+}
+function snapMove(g,base,dx,dy,owner,frames=false){
+ const raw=rectTranslate(base,dx,dy)
+ if(!snapEnabled||g.noSnap){guide=[];g.snapHold=[];return [dx,dy]}
+ const targets=snapCandidates(g,owner,frames)
+ const hits=[snapAxis(g,raw,targets,0),snapAxis(g,raw,targets,1)]
+ dx+=hits[0]?.delta||0;dy+=hits[1]?.delta||0
+ showSnapGuides(g,rectTranslate(base,dx,dy),hits)
+ return [dx,dy]
+}
+// Resize preserves the original opposite edge/corner. A proportional corner
+// can satisfy only one independent snap, so use the closest one.
+function snapResizeCorrection(g,rect,axes,owner,frames,diag=null){
+ const targets=snapCandidates(g,owner,frames)
+ const hits=axes.map((sign,a)=>snapAxis(g,rect,targets,a,sign?[sign<0?0:2]:[]))
+ let shift=hits.map(h=>h?.delta||0)
+ if(diag){
+  const best=hits.map((h,a)=>h?{h,a}:null).filter(Boolean).sort((a,b)=>a.h.pixels-b.h.pixels)[0]
+  if(best){const factor=best.h.delta/diag[best.a];shift=diag.map(v=>v*factor)}else shift=[0,0]
+ }
+ return {shift,hits}
+}
+function snapObjectResize(g,x,y){
+ const q=g.o,corner=/^[0-3]$/.test(g.kind)
+ const apply=(a,b)=>corner?resizeCorner(g,a,b):stretch(g,a,b)
+ apply(x,y)
+ guide=[]
+ if(!snapEnabled||g.noSnap||q.tilt||Math.abs(q.a%180)>1e-6){g.snapHold=[];return}
+ const items=()=>g.targets?g.targets.map(([o])=>o):[obj()]
+ const rect=()=>snapRectForFrame(frameFor(items()))
+ const direction=Math.cos(q.a*Math.PI/180)<0?-1:1
+ const sides=(corner?[[-1,-1],[1,-1],[1,1],[-1,1]][Number(g.kind)]:edgeAxes[g.kind]).map(v=>v*direction)
+ const diag=corner?[sides[0]*q.w,sides[1]*q.h]:null
+ const owner=q.board??items()[0].board??null
+ const {shift,hits}=snapResizeCorrection(g,rect(),sides,owner,false,diag)
+ if(shift.some(v=>v))apply(x+shift[0],y+shift[1])
+ showSnapGuides(g,rect(),hits)
+}
+function snapBoardResize(g,p){
+ resizeBoard(g,p);guide=[]
+ if(!snapEnabled||g.noSnap){g.snapHold=[];return}
+ const q=g.original,axes=edgeAxes[g.handle]||[[-1,-1],[1,-1],[1,1],[-1,1]][Number(g.handle)]
+ const diag=axes.every(Boolean)?[axes[0]*q.w,axes[1]*q.h]:null
+ const {shift,hits}=snapResizeCorrection(g,snapRectForBoard(g.target),axes,null,true,diag)
+ if(shift.some(v=>v))resizeBoard(g,p.map((v,i)=>v+shift[i]*g.scale))
+ showSnapGuides(g,snapRectForBoard(g.target),hits)
+}
+function snapDraftEnd(g,start,end,owner,frames=false){
+ guide=[]
+ if(!snapEnabled||g.noSnap){g.snapHold=[];return end}
+ const rect=p=>[Math.min(start[0],p[0]),Math.min(start[1],p[1]),Math.max(start[0],p[0]),Math.max(start[1],p[1])]
+ const axes=end.map((v,i)=>v<start[i]?-1:1)
+ const {shift,hits}=snapResizeCorrection(g,rect(end),axes,owner,frames)
+ const next=end.map((v,i)=>v+shift[i])
+ // Do not jump the moving edge past the original start near zero size.
+ for(let i=0;i<2;i++)if((next[i]-start[i])*axes[i]<0)next[i]=end[i]
+ showSnapGuides(g,rect(next),hits)
+ return next
+}
 function moveGesture(p){
  const g=gesture;if(!g)return
  if(g.kind==='pinch'){
@@ -2256,9 +2387,10 @@ function moveGesture(p){
  if(g.kind==='moveFrame'||g.kind==='resizeBoard'){
   if(!g.moved&&distance(p,g.p)<g.slop)return
   g.moved=true
-  if(g.kind==='resizeBoard')resizeBoard(g,p)
+  if(g.kind==='resizeBoard')snapBoardResize(g,p)
   else{
-   const dx=(p[0]-g.p[0]-(g.edgePan?.[0]||0))/g.scale,dy=(p[1]-g.p[1]-(g.edgePan?.[1]||0))/g.scale
+   let dx=(p[0]-g.p[0]-(g.edgePan?.[0]||0))/g.scale,dy=(p[1]-g.p[1]-(g.edgePan?.[1]||0))/g.scale
+   ;[dx,dy]=snapMove(g,snapRectForBoard(g.original),dx,dy,null,true)
    g.target.x=rd(g.original.x+dx);g.target.y=rd(g.original.y+dy)
    for(const [o,x,y] of g.children){o.x=rd(x+dx);o.y=rd(y+dy)}
   }
@@ -2267,7 +2399,9 @@ function moveGesture(p){
  if(g.kind==='moveBoards'){
   if(!g.moved&&distance(p,g.p)<g.slop)return
   g.moved=true
-  const dx=(p[0]-g.p[0]-(g.edgePan?.[0]||0))/g.scale,dy=(p[1]-g.p[1]-(g.edgePan?.[1]||0))/g.scale
+  let dx=(p[0]-g.p[0]-(g.edgePan?.[0]||0))/g.scale,dy=(p[1]-g.p[1]-(g.edgePan?.[1]||0))/g.scale
+  const base=g.snapBase||(g.snapBase=rectUnion(g.targets.filter(([t])=>doc.boards.includes(t)).map(([t,x,y])=>snapRectForBoard({...t,x,y}))))
+  ;[dx,dy]=snapMove(g,base,dx,dy,null,true)
   for(const [t,x,y] of g.targets){t.x=rd(x+dx);t.y=rd(y+dy)}
   return draw()
  }
@@ -2282,21 +2416,19 @@ function moveGesture(p){
   if(dest)doc.active=dest
  }
  if(g.kind==='pan'){pan=p.map((v,i)=>g.at[i]+v-g.p[i])}
- else if(g.kind==='drawBoard')g.box=[Math.min(g.p[0],p[0]),Math.min(g.p[1],p[1]),Math.abs(p[0]-g.p[0]),Math.abs(p[1]-g.p[1])]
- else if(g.kind==='box')marquee(g,p)
- else if(g.kind==='move'&&g.targets.length>1){
-  for(const [t,old] of g.targets){t.x=rd(old.x+x-sx);t.y=rd(old.y+y-sy)}
- }else if(edgeAxes[g.kind])stretch(g,x,y)
- else if(/^[0-3]$/.test(g.kind))resizeCorner(g,x,y)
- else if(g.kind==='rotate'&&g.targets)rotateMany(g,x,y)
- else if(g.kind==='move'){
- o.x=rd(q.x+x-sx);o.y=rd(q.y+y-sy);guide=[]
- if(o.board){
- const b=board(o.board),cx=b.x+b.w/2,cy=b.y+b.h/2
- if(Math.abs(o.x-cx)*scale<4){o.x=cx;guide.push('<path d="M'+cx+' '+b.y+'v'+b.h+'" stroke="#fa3880" stroke-width="'+1/scale+'"/>')}
- if(Math.abs(o.y-cy)*scale<4){o.y=cy;guide.push('<path d="M'+b.x+' '+cy+'h'+b.w+'" stroke="#fa3880" stroke-width="'+1/scale+'"/>')}
+ else if(g.kind==='drawBoard'){
+  g.boardEnd=snapDraftEnd(g,g.start,[x,y],null,true)
+  const end=screenPt(g.boardEnd)
+  g.box=[Math.min(g.p[0],end[0]),Math.min(g.p[1],end[1]),Math.abs(g.p[0]-end[0]),Math.abs(g.p[1]-end[1])]
  }
- }else if(g.kind==='rotate'){
+ else if(g.kind==='box')marquee(g,p)
+ else if(g.kind==='move'){
+  const base=g.snapBase||(g.snapBase=snapRectForFrame(frameFor(g.targets.map(([,old])=>old))))
+  const [dx,dy]=snapMove(g,base,x-sx,y-sy,g.targets[0][0].board)
+  for(const [t,old] of g.targets){t.x=rd(old.x+dx);t.y=rd(old.y+dy)}
+ }else if(edgeAxes[g.kind]||/^[0-3]$/.test(g.kind))snapObjectResize(g,x,y)
+ else if(g.kind==='rotate'&&g.targets)rotateMany(g,x,y)
+ else if(g.kind==='rotate'){
  o.a=rd(q.a+angle([x,y],q)-angle([sx,sy],q));if(Math.abs(o.a/45-Math.round(o.a/45))<.055)o.a=Math.round(o.a/45)*45
  }else if(g.kind.startsWith('n')||g.kind==='in'||g.kind==='out'){
  const [u,v]=local(o,x,y),pt=o.pts[node]
@@ -2306,8 +2438,13 @@ function moveGesture(p){
  const pt=draft.ptsRaw.at(-1);pt[2]=x-sx;pt[3]=y-sy
  }else if(g.kind==='pencil'){
  if(distance(draft.ptsRaw.at(-1),[x,y])*scale>=2)draft.ptsRaw.push([x,y])
- }else if(g.kind==='line'){draft=fromPoints('line',[[sx,sy],[x,y]],false,'none',weight,ink);draft.board=under(sx,sy)}
- else if(g.kind!=='text'&&g.kind!=='close')Object.assign(draft,{x:(sx+x)/2,y:(sy+y)/2,w:Math.max(1,Math.abs(x-sx)),h:Math.max(1,Math.abs(y-sy))})
+ }else if(g.kind==='line'){
+  const owner=under(sx,sy),end=snapDraftEnd(g,[sx,sy],[x,y],owner)
+  draft=fromPoints('line',[[sx,sy],end],false,'none',weight,ink);draft.board=owner
+ }else if(g.kind!=='text'&&g.kind!=='close'){
+  const [u,v]=snapDraftEnd(g,[sx,sy],[x,y],draft.board)
+  Object.assign(draft,{x:(sx+u)/2,y:(sy+v)/2,w:Math.max(1,Math.abs(u-sx)),h:Math.max(1,Math.abs(v-sy))})
+ }
  draw()
 }
 // Drag navigation: keep the original grab point under the pointer while the
@@ -2338,6 +2475,11 @@ function applyEdgePan(g,delta){
  g.edgePan=(g.edgePan||[0,0]).map((v,i)=>v+delta[i])
 }
 let moveFrame=0,latestMove=null,moveDirty=false,edgeTime=null
+for(const event of ['keydown','keyup'])document.addEventListener(event,e=>{
+ if(e.key!=='Alt'||!gesture||!fingers.size)return
+ gesture.noSnap=e.type==='keydown'
+ if(gesture.moved){latestMove=[...fingers.values()][0];moveDirty=true;scheduleMove()}
+})
 function stopMoveLoop(){
  if(moveFrame)cancelAnimationFrame(moveFrame)
  moveFrame=0;latestMove=null;moveDirty=false;edgeTime=null
@@ -2363,7 +2505,7 @@ stage.onpointermove=e=>{
  if(gradPointer)return gradientMove(e)
  if(!fingers.has(e.pointerId))return
  const p=position(e)
- fingers.set(e.pointerId,p);latestMove=p;moveDirty=true;scheduleMove()
+ fingers.set(e.pointerId,p);if(gesture)gesture.noSnap=e.altKey;latestMove=p;moveDirty=true;scheduleMove()
 }
 stage.onpointerup=e=>{
  stage.style.cursor=''
@@ -2374,13 +2516,13 @@ stage.onpointerup=e=>{
  const g=gesture
  if(!g)return
  if(g.kind==='pinch'&&fingers.size)return
- if(g.kind!=='pinch')moveGesture(position(e))
+ if(g.kind!=='pinch'){g.noSnap=e.altKey;moveGesture(position(e))}
  gesture=null;guide=[]
  if(g.kind==='moveBoards'){if(!g.moved)return refresh();focusId=g.view;return commit(g.old)}
  if(g.kind==='moveFrame'||g.kind==='resizeBoard'){if(!g.moved)return refresh();focusId=g.view;return commit(g.old)}
  if(g.kind==='drawBoard'){
   if(!g.moved)return refresh()
-  const [x,y]=toDoc(position(e)),[sx,sy]=g.start,w=Math.round(Math.abs(x-sx)),h=Math.round(Math.abs(y-sy))
+  const [x,y]=g.boardEnd||toDoc(position(e)),[sx,sy]=g.start,w=Math.round(Math.abs(x-sx)),h=Math.round(Math.abs(y-sy))
   if(w<16||h<16||w>4096||h>4096){toast('Размер холста от 16 до 4096 px');return refresh()}
   const b={id:uid(),title:'Холст '+(doc.boards.length+1),x:Math.min(x,sx),y:Math.min(y,sy),w,h,bg:'#ffffff',unit:'px'}
   tool='select';return change(()=>{doc.boards.push(b);selectBoard(b.id);fit();focusId=b.id})
