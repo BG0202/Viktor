@@ -112,7 +112,7 @@ input[type=color]{padding:4px;width:60px}
 @media(max-width:355px){#sheet .gradTabs button{padding:0 3px;font-size:12px}.gradRow{font-size:13px;grid-template-columns:106px 1fr 41px}}
 
 button[data-act^="field:"]{touch-action:pan-y;cursor:ew-resize;-webkit-touch-callout:none}
-button:is([data-act="field:fill"],[data-act="field:stroke"],[data-act="field:ink"]){touch-action:none;cursor:crosshair}
+button:is([data-act="field:fill"],[data-act="field:stroke"],[data-act="field:ink"],[data-act="field:bg"]){touch-action:none;cursor:crosshair}
 #sheet .grid button[data-act^="field:"]{flex-wrap:wrap;gap:2px 6px;white-space:nowrap;overflow-wrap:normal;padding:6px 10px;font-variant-numeric:tabular-nums}
 .grid button[data-act] strong{max-width:100%;margin-left:auto;display:flex}
 #sheet .grid button.scrubbing,#context button.scrubbing{background:#eeeaff;box-shadow:inset 0 0 0 2px var(--accent);opacity:1}
@@ -266,7 +266,7 @@ main{background:radial-gradient(#41414c .95px,transparent 1px) center/18px 18px,
 window.finishStartup=()=>{const el=document.getElementById('startup');if(!el)return;requestAnimationFrame(()=>requestAnimationFrame(()=>{el.classList.add('done');setTimeout(()=>el.remove(),300)}))};
 window.addEventListener('error',e=>{if(e.target?.id==='studioScript'){const el=document.getElementById('startup');if(el)el.querySelector('span').textContent='Не удалось загрузить Виктор. Обновите страницу.'}},true);
 </script>
-<script id="studioScript" src="studio.js?v=28"></script>
+<script id="studioScript" src="studio.js?v=29"></script>
 <dialog id="accountDialog"><h2>Профиль</h2><p id="accountName">Проверяем аккаунт…</p><a id="accountLogin" href="/auth/vk/login" hidden>Войти через VK ID</a><button id="accountLogout" class="danger" hidden>Выйти</button><button id="accountClose">Закрыть</button></dialog>
 <script>
 (()=>{const b=document.getElementById('accountButton'),d=document.getElementById('accountDialog'),n=document.getElementById('accountName'),l=document.getElementById('accountLogin'),o=document.getElementById('accountLogout'),icon=b.innerHTML;
